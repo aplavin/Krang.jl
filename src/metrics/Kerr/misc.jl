@@ -75,12 +75,12 @@ end
 
 function f2(α, sinφ, j)
     p2 = √((1 + α^2) / (1 - j + α^2))
-    return p2 / 2 * log(
-        abs(
-            (1 - p2) / (1 + p2) * (1 + p2 * √(1 - j * sinφ^2)) /
-            (1 - p2 * √(1 - j * sinφ^2)),
-        ),
-    )
+    t = √(1 - j * sinφ^2)
+    # (1 + p2·t)/(1 − p2·t) = (1 + p2·t)²/(1 − p2²·t²); the direct denominator
+    # `1 − p2·t` cancels to exactly 0 in Float32, whereas the exact identity
+    # `1 − p2²·t² = j(α²·sin²φ − cos²φ)/(1 − j + α²)` does not.
+    one_minus_p2sq_tsq = j * (α^2 * sinφ^2 - (1 - sinφ^2)) / (1 - j + α^2)
+    return p2 / 2 * log(abs((1 - p2) / (1 + p2) * (1 + p2 * t)^2 / one_minus_p2sq_tsq))
 end
 
 # True within 0.5° of either pole (θo = acos(·) ∈ [0,π]).
@@ -158,8 +158,12 @@ end
     # φ=π/2 and wrong-branch for φ>π/2; +eps nudges n_α to the correct n>1⁺ branch (matching F64,
     # where S²/R stays just above 1). NOT a D=0 / 0·∞ guard — D is bounded away from 0.
     n_α = S * S / R + eps(T)
-    p1_α = √(R / (j * D * D + (one(T) - j) * S * S))
-    f1_α = (p1_α / 2) * log(abs((p1_α * tempsinφ + sinφ) / (p1_α * tempsinφ - sinφ)))
+    denom_α = j * D * D + (one(T) - j) * S * S           # == R / p1_α²
+    p1_α = √(R / denom_α)
+    # (p1_α·t + s)/(p1_α·t − s) = (p1_α·t + s)²/(p1_α²·t² − s²); the direct denominator
+    # `p1_α·t − s` cancels to exactly 0 in Float32, whereas the exact identity
+    # `p1_α²·t² − s² = (S²·cos²φ − D²)/denom_α` does not.
+    f1_α = (p1_α / 2) * log(abs((p1_α * tempsinφ + sinφ)^2 * denom_α / (S * S * (one(T) - sinφ^2) - D * D)))
     Π = JacobiElliptic.Pi(n_α, φ, j)
     return 2 * r21 * sqrtAB * (S * f1_α - D * Π) / R
 end

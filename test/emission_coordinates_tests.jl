@@ -326,4 +326,27 @@
                   Krang.JacobiElliptic.Pi(up, asin(0.6), m) rtol = 1e-12
         end
     end
+
+    @testset "Float32 finiteness on near-singular captured rays" begin
+        # Captured rays whose t/φ elliptic integrals (Ip/Im) sit on a Π-pole overflow to ±Inf
+        # in Float32 at a razor-thin τ, while Float64 stays finite. Case-4 hits it via f2/S1,
+        # case-3 via _R1_alpha_combined's f1_α. Public-API reproducers.
+        reprs = [
+            (0.9f0, -0.35225052f0, 0.039138954f0, 0.29670566f0, 0.265696f0),          # case-4 (f2)
+            (0.9f0, -2.5551102f0, -0.35618728f0, Float32(deg2rad(17)),
+                let p = Krang.SlowLightIntensityPixel(Kerr(0.9f0), -2.5551102f0, -0.35618728f0, Float32(deg2rad(17)))
+                    τt = Krang.total_mino_time(p); Δτ = (0.01f0 - 0.99f0) * τt / 800
+                    (0.99f0 * τt + Δτ / 2) + 442 * Δτ                                  # case-3 (f1_α)
+                end),
+        ]
+        @testset "α=$α β=$β" for (a, α, β, θo, τ) in reprs
+            c32 = Krang.emission_coordinates(Krang.SlowLightIntensityPixel(Kerr(a), α, β, θo), τ)
+            c64 = Krang.emission_coordinates(
+                Krang.SlowLightIntensityPixel(Kerr(Float64(a)), Float64(α), Float64(β), Float64(θo)), Float64(τ))
+            @test all(isfinite, c32[1:4])        # the fix: no ±Inf overflow (was the bug)
+            @test c32[2] ≈ c64[2] rtol = 1e-2    # r is well-conditioned and matches Float64
+            # t/φ (the coords that overflowed) are finite but, at this exact razor-thin singular
+            # τ, intrinsically Float32-imprecise (~30% vs Float64); finiteness is the guard.
+        end
+    end
 end
