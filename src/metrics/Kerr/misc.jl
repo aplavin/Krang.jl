@@ -83,8 +83,9 @@ function f2(α, sinφ, j)
     return p2 / 2 * log(abs((1 - p2) / (1 + p2) * (1 + p2 * t)^2 / one_minus_p2sq_tsq))
 end
 
-# True within 0.5° of either pole (θo = acos(·) ∈ [0,π]).
-@inline _is_onaxis(θo::T) where {T} = min(θo, T(π) - θo) < deg2rad(T(0.5))
+# True where the θo→0 azimuth limit beats the direct λ·Gϕ: the limit errs by O(θo), the direct
+# form by O(eps/θo²) (θo = acos(·) ∈ [0,π]); the two cross at θo ≈ eps^(1/3)/20.
+@inline _is_onaxis(θo::T) where {T} = min(θo, T(π) - θo) < cbrt(eps(T)) / 20
 
 # θ_o→0 limit of the λ·Gϕ azimuth term: screen azimuth plus n·π per pole crossing.
 @inline function _onaxis_λGϕ_limit(α::T, β::T, cosθo::T, n) where {T}
