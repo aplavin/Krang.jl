@@ -334,14 +334,22 @@
         # so the Gt constants are 0/0 = NaN and the Gϕ/Gθ constants collapse to wrong values.
         # _θ_roots takes the non-cancelling root directly and the other from u₊u₋ = −η/a².
         # (a² = 1, η = 7, λ² = 2e6 − 6 ⇒ Δθ = −1e6; u₊ = √(1e12 + 7) − 1e6, u₋ = −√(1e12 + 7) − 1e6)
-        r = Krang._θ_roots(1.0f0, 7.0f0, sqrt(2.0f6 - 6))
+        r = Krang._θ_roots(1.0f0, 7.0f0, sqrt(2.0f6 - 6), 0.0f0)
         @test [r.up, r.um_a2, r.one_m_up] ≈ [3.4999999999938749e-6, -2.0000000000035e6, 0.9999965000000000] rtol = 1e-5
         # λ = 0 (pole passage): 1 − u₊ = 0 and u₋ = −η/a², also for vortical η < 0
-        r = Krang._θ_roots(0.81f0, -0.2f0, 0.0f0)
+        r = Krang._θ_roots(0.81f0, -0.2f0, 0.0f0, 0.5f0)
         @test r.one_m_up == 0 && r.up ≈ 1 && r.um_a2 ≈ 0.2f0
         # spin 0: u₊ = η/(η + λ²), a²u₋ = −(η + λ²), finite (η/a² → ∞ in the unscaled roots)
-        r = Krang._θ_roots(0.0, 3.0, 2.0)
+        r = Krang._θ_roots(0.0, 3.0, 2.0, 0.25)
         @test [r.up, r.um_a2, r.one_m_up] ≈ [3 / 7, -7.0, 4 / 7] rtol = 1e-14
+        # anchored at the observer (pixels): same roots; at β = 0 the observer is exactly at a turning point
+        for (a, α, β, θo) in ((0.9, -0.8, 0.0, 2π / 3), (0.9, 3.0, 0.0, π / 5), (0.9, -0.8, 0.3, 2π / 3), (0.0, 1.0, 2.0, 1.0))
+            met = Kerr(a)
+            ro = Krang._θ_roots_observer(met, θo, α, β, Krang.λ(met, α, θo))
+            re = Krang._θ_roots(a^2, Krang.η(met, α, β, θo), Krang.λ(met, α, θo), cos(θo)^2)
+            @test [ro.up, ro.um_a2, ro.one_m_up, ro.D] ≈ [re.up, re.um_a2, re.one_m_up, re.D] rtol = 1e-12
+            iszero(β) && @test(iszero(ro.d_up) || iszero(ro.ad_um))
+        end
         # End-to-end on a real pixel (spin 0.01, edge-on-ish): the F32 SlowLightIntensityPixel
         # θ-constants must match F64 (RED before fix: up=0 ⇒ Gϕ/Gθ wrong, Gt NaN).
         a = 0.01f0; α = -15.0f0; β = 3.5106387f0; θo = Float32(deg2rad(100))
@@ -359,6 +367,16 @@
         p = Krang.SlowLightIntensityPixel(Kerr(0.0), 0.0, 50.0, π / 3)
         @test collect(p.absGθo_Gθhat) ≈ [π / 300, π / 50] rtol = 1e-14
         @test collect(p.absGto_Gthat) ≈ [(π / 12 - sin(π / 3) / 4) / 50, π / 100] rtol = 1e-12
+    end
+    @testset "near-pole F32 θ constants (θo = 0.5°, vortical centre pixel)" begin
+        # a² + η = a²sin²θo + α²cos²θo + β² ≪ a² and 1 − u₋ ≪ 1: formed from η (or from cosθo) they cancel in F32;
+        # u₊ − u₋ collapsed and the Carlson R_F/R_J got +Inf (returning 0): Go_ϕ was 0.0 instead of 1702.6.
+        a, α, β, θo = 0.94f0, 1.0f-3, 1.0f-3, Float32(deg2rad(0.5))
+        p32 = Krang.SlowLightIntensityPixel(Kerr(a), α, β, θo)
+        p64 = Krang.SlowLightIntensityPixel(Kerr(Float64(a)), Float64(α), Float64(β), Float64(θo))
+        for f in (:absGθo_Gθhat, :absGϕo_Gϕhat, :absGto_Gthat)
+            @test collect(getfield(p32, f)) ≈ collect(getfield(p64, f)) rtol = 1e-5
+        end
     end
     @testset "Radial inversion _rs_case3: F32 large-r cn accuracy (Carlson _am near-unity branch)" begin
         # At large emission radius (small Mino time) the case-3 inversion rs = num/den evaluates

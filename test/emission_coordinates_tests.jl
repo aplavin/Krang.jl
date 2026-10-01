@@ -390,6 +390,18 @@
             @test Krang.emission_radius(q, θs, isindir, n)[3] == ec[5]
             @test Krang.emission_coordinates_fast_light(q, θs, isindir, n)[4] == ec[5]
         end
+        # vortical observer exactly at a turning point (β = 0): τo must not lose √eps to argo ≈ 1
+        p0 = Krang.SlowLightIntensityPixel(Kerr(0.7), -1 / 3, 0.0, deg2rad(20))
+        for (τ, θ, Gϕ, Gt) in [(0.16750803915778673, 0.35112484236322433, 1.4265777066727954, 0.14783910615201648),
+                                (0.390852091368169, 0.3599388903289363, 3.275559367431805, 0.3441996136434007)]
+            @test collect(θside(p0, τ)[1:3]) ≈ [θ, Gϕ, Gt] rtol = 1e-11
+        end
+        # ... and at β = 1e-9 (uo − u₋ ∝ β² from (u₊ − uo)(uo − u₋) = β²sin²θo/a², not from the cancelling difference)
+        p0 = Krang.SlowLightIntensityPixel(Kerr(0.7), -0.2, 1e-9, deg2rad(20))
+        for (τ, θ, Gϕ, Gt) in [(0.16695570128530912, 0.3484047040711996, 1.4289763446669208, 0.14744926292874563),
+                                (0.3895633029990546, 0.3455154971510811, 3.3522394418025083, 0.3442906491954231)]
+            @test collect(θside(p0, τ)[1:3]) ≈ [θ, Gϕ, Gt] rtol = 1e-11
+        end
     end
 
     @testset "Float32 finiteness on near-singular captured rays" begin

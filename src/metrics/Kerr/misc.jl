@@ -1876,16 +1876,33 @@ end
 # whole range once, so a reachable inclination θs is crossed exactly once there.
 ##----------------------------------------------------------------------------------------------------------------------
 
-# Roots u₋ ≤ u₊ of the θ-potential in u = cos²θ: a²(u − u₊)(u − u₋) = a²u² − B·u − η, B = a² − η − λ².
-# Spin-0 safe (a²-scaled: u₊ and a²u₋ stay finite as a → 0) and cancellation-free: the discriminant as
-# √((a² + η − λ²)² + 4ηλ²) (an exact square at λ = 0), the non-cancelling root directly, the other from u₊u₋ = −η/a²;
-# 1 − u₊ = λ²/(a²(1 − u₋)) (the direct difference cancels for pole-grazing rays).
-@inline function _θ_roots(a2, η, λ)
+# Roots u₋ ≤ u₊ of the θ-potential in u = cos²θ, a²(u − u₊)(u − u₋) = a²u² − B·u − η with B = a² − η − λ², as
+# (u₊ ≤ 1, a²u₋, 1 − u₊, D = a²(u₊ − u₋), a²(1 − u₋), u₊ − uo, a²(uo − u₋)): a²-scaled where u₋ diverges at spin 0.
+# From (η, λ): the discriminant as (a² + η − λ²)² + 4ηλ² (an exact square at λ = 0), the non-cancelling root directly,
+# the other from u₊u₋ = −η/a²; 1 − u₊ = λ²/(a²(1 − u₋)). The distances to the observer's uo are plain differences.
+@inline function _θ_roots(a2, η, λ, uo)
     λ2 = λ^2
     B = a2 - η - λ2
     D = √max((a2 + η - λ2)^2 + 4 * η * λ2, zero(B))
     up, um_a2 = B < zero(B) ? (2η / (D - B), (B - D) / 2) : ((B + D) / (2a2), -2a2 * η / (B + D))
-    (up = min(up, one(up)), um_a2, one_m_up = λ2 / (a2 - um_a2))
+    one_m_um_a2 = a2 - um_a2
+    (up = min(up, one(up)), um_a2, one_m_up = λ2 / one_m_um_a2, D, one_m_um_a2, d_up = up - uo, ad_um = a2 * uo - um_a2)
+end
+
+# The same roots anchored at the observer (pixels), cancellation-free from the screen point: Θ(θo) = β² gives
+# a²(u₊ − uo)(uo − u₋) = β²sin²θo, and a²(u₊ + u₋ − 2uo) = a²sin²θo − α² − β² =: Δ, so D = √(Δ² + 4a²β²sin²θo);
+# u₊ − uo and uo − u₋ are the larger of (D ± Δ)/2a² directly and the smaller from their product (the observer sits
+# at a turning point as β → 0, and near the pole u₊ − u₋ ≪ 1); a²(1 − u₋) = a²sin²θo + a²(uo − u₋).
+@inline function _θ_roots_observer(met::Kerr, θo, α, β, λ)
+    a2 = met.spin^2
+    s, c = sincos(θo)
+    s2, c2 = s^2, c^2
+    Δ = a2 * s2 - α^2 - β^2
+    Pβ = β^2 * s2
+    D = √(Δ^2 + 4 * a2 * Pβ)
+    d_up, ad_um = Δ >= zero(Δ) ? ((D + Δ) / (2a2), 2a2 * Pβ / (D + Δ)) : (2Pβ / (D - Δ), (D - Δ) / 2)
+    one_m_um_a2 = a2 * s2 + ad_um
+    (up = min(c2 + d_up, one(c2)), um_a2 = a2 * c2 - ad_um, one_m_up = λ^2 / one_m_um_a2, D, one_m_um_a2, d_up, ad_um)
 end
 
 # (sn, cn, dn)(u|m); sn, cn fold accurately near unit modulus (see `_sn_acc`), dn from Pythagoras.
@@ -1949,14 +1966,13 @@ end
 [`ThetaMotion`](@ref) of a pixel's geodesic.
 """
 @inline θ_motion(pix::AbstractPixel) = θ_motion(metric(pix), inclination(pix), η(pix), λ(pix), screen_coordinate(pix)...)
-@inline θ_motion(met::Kerr, θo, η, λ, α, β) = _θ_motion(met, θo, η, λ, α, β, nothing)
+@inline θ_motion(met::Kerr, θo, η, λ, α, β) = _θ_motion(met, θo, η, λ, α, β, _θ_roots_observer(met, θo, α, β, λ), nothing)
 
-# `cached`: the pixel's ((τo, τhat), (Go_ϕ, Ĝϕ), (Go_t, Ĝt)), or `nothing` to compute them.
-@inline function _θ_motion(met::Kerr, θo, η, λ, α, β, cached)
+# `roots`: `_θ_roots_observer` or `_θ_roots`. `cached`: the pixel's ((τo, τhat), (Go_ϕ, Ĝϕ), (Go_t, Ĝt)), or `nothing`.
+@inline function _θ_motion(met::Kerr, θo, η, λ, α, β, roots, cached)
     a2 = met.spin^2
-    (; up, um_a2, one_m_up) = _θ_roots(a2, η, λ)
-    um = um_a2 / a2                 # vortical only (a ≠ 0)
-    up_m_um, one_m_um = up - um, 1 - um
+    (; up, um_a2, one_m_up, D, one_m_um_a2, d_up, ad_um) = roots
+    um, up_m_um, one_m_um = um_a2 / a2, D / a2, one_m_um_a2 / a2   # vortical only (a ≠ 0)
     isvortical = η < zero(η)
     cosθo = cos(θo)
     uo = cosθo^2
@@ -1964,9 +1980,9 @@ end
     signβ = β < zero(β) ? -one(cosθo) : one(cosθo)
     tempfac = inv(√abs(um_a2))
     if isvortical
-        k = 1 - up / um
-        argo = clamp((uo - um) / up_m_um, zero(up), one(up))
-        sn_o, cn2_o = √argo, 1 - argo
+        k = -D / um_a2                                           # = 1 − u₊/u₋
+        # sn² = (uo − u₋)/(u₊ − u₋), cn² = (u₊ − uo)/(u₊ − u₋)
+        sn_o, cn2_o = √clamp(ad_um / D, zero(D), one(D)), clamp(a2 * d_up / D, zero(D), one(D))
         σ = signθo * signβ
         cos_sn, cos_dn = zero(um), signθo * √um
         ϕ_rf = tempfac / one_m_um
@@ -1976,7 +1992,7 @@ end
     else
         k = up * a2 / um_a2                                      # = u₊/u₋
         sn_o = clamp(cosθo / √up, -one(up), one(up))
-        cn2_o = 1 - sn_o^2
+        cn2_o = clamp(d_up / up, zero(up), one(up))              # = 1 − sn_o²
         σ = signβ
         cos_sn, cos_dn = √up, zero(up)
         P = (p0 = one_m_up, p1 = up, ϕ_rf = tempfac, ϕ_rj = tempfac * up / 3,  # Π characteristic n = u₊
@@ -2043,8 +2059,8 @@ The crossing of inclination θs labelled `(isindir, n)` (see `_θ_isindir`); `G�
 is out of reach or the label names no crossing.
 """
 @inline function _θ_crossing(tm::ThetaMotion{T}, θs::T, isindir, n, sv::Val) where {T}
-    cosθs = cos(θs)
-    sinθs2 = (1 - cosθs) * (1 + cosθs)
+    sinθs, cosθs = sincos(θs)
+    sinθs2 = sinθs^2
     # principal Jacobi state where θ = θs (sn ≥ 0 for vortical), u₊ − cos²θs = sin²θs − (1 − u₊)
     if tm.isvortical
         cn2 = max(sinθs2 - tm.one_m_up, zero(T)) / tm.up_m_um
@@ -2113,7 +2129,10 @@ Gs(pix::AbstractPixel, τ) = emission_inclination(pix, τ)[2]
 # SlowLightIntensityCachedPixel utility functions
 ##----------------------------------------------------------------------------------------------------------------------
 
-# (Go, Ĝ) of Gθ, Gϕ, Gt from (θo, η, λ) alone (they do not depend on the sign of β)
-@inline _absGθo_Gθhat(met::Kerr, θo, η, λ) = (tm = θ_motion(met, θo, η, λ, zero(θo), zero(θo)); (tm.τo, tm.τhat))
-@inline _absGϕo_Gϕhat(met::Kerr, θo, η, λ) = (tm = θ_motion(met, θo, η, λ, zero(θo), zero(θo)); (tm.Go_ϕ, tm.Ghat_ϕ))
-@inline _absGto_Gthat(met::Kerr, θo, η, λ) = (tm = θ_motion(met, θo, η, λ, zero(θo), zero(θo)); (tm.Go_t, tm.Ghat_t))
+# (Go, Ĝ) of Gθ, Gϕ, Gt from (θo, η, λ) alone, with the cancellations near turning points and the pole that pixels
+# avoid by passing the screen point to `θ_motion`
+@inline _θ_motion_noβ(met::Kerr, θo, η, λ) =
+    _θ_motion(met, θo, η, λ, zero(θo), zero(θo), _θ_roots(met.spin^2, η, λ, cos(θo)^2), nothing)
+@inline _absGθo_Gθhat(met::Kerr, θo, η, λ) = (tm = _θ_motion_noβ(met, θo, η, λ); (tm.τo, tm.τhat))
+@inline _absGϕo_Gϕhat(met::Kerr, θo, η, λ) = (tm = _θ_motion_noβ(met, θo, η, λ); (tm.Go_ϕ, tm.Ghat_ϕ))
+@inline _absGto_Gthat(met::Kerr, θo, η, λ) = (tm = _θ_motion_noβ(met, θo, η, λ); (tm.Go_t, tm.Ghat_t))

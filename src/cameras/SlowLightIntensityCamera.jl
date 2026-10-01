@@ -243,4 +243,4 @@ function absGto_Gthat(pix::SlowLightIntensityPixel)
 end
 
 @inline θ_motion(pix::SlowLightIntensityPixel) = _θ_motion(pix.metric, pix.θo, pix.η, pix.λ, pix.screen_coordinate...,
-    (pix.absGθo_Gθhat, pix.absGϕo_Gϕhat, pix.absGto_Gthat))
+    _θ_roots_observer(pix.metric, pix.θo, pix.screen_coordinate..., pix.λ), (pix.absGθo_Gθhat, pix.absGϕo_Gϕhat, pix.absGto_Gthat))
