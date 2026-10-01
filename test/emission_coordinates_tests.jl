@@ -338,11 +338,57 @@
             Δφ = abs(wrapφ(Float64(coords(p, T(0.318))[4] - coords(p, T(0.305))[4])))
             @test 2.9 < Δφ < 3.4
         end
-        # stable Π ≡ Legendre-API Π at moderate arguments (complete and incomplete)
-        let up = 0.97, um = -3.2, m = up / um
-            @test Krang._Pi_stable(up, m, 1.0, 0.0, 1 - up) ≈ Krang.JacobiElliptic.Pi(up, m) rtol = 1e-12
-            @test Krang._Pi_stable(up, m, 0.6, 1 - 0.6^2, 1 - up * 0.6^2) ≈
-                  Krang.JacobiElliptic.Pi(up, asin(0.6), m) rtol = 1e-12
+        # Carlson-form principal integrals ≡ Legendre-API F, Π, (F − E)/m (complete and incomplete)
+        let n = 0.97, m = 0.97 / -3.2, JE = Krang.JacobiElliptic
+            P = (p0 = 1 - n, p1 = n, ϕ_rf = 1.0, ϕ_rj = n / 3, t_rf = 0.0, t_rd = 1 / 3)
+            @test collect(Krang._θ_principal(P, 1.0, 0.0, 1 - m, Val(3))) ≈
+                  [JE.K(m), JE.Pi(n, m), (JE.K(m) - JE.E(m)) / m] rtol = 1e-12
+            φ = asin(0.6)
+            @test collect(Krang._θ_principal(P, 0.6, 1 - 0.6^2, 1 - m * 0.6^2, Val(3))) ≈
+                  [JE.F(φ, m), JE.Pi(n, φ, m), (JE.F(φ, m) - JE.E(φ, m)) / m] rtol = 1e-12
+        end
+    end
+
+    @testset "θ side vs the Mino-time θ ODE (vortical, turning points)" begin
+        # Reference values: θ'' = Θ'(θ)/2 integrated with Vern9 (rtol 1e-13), θ'(0) = −β; Gϕ = ∫dτ/sin²θ, Gt = ∫cos²θ dτ.
+        function θside(p, τ)
+            c = Krang.emission_coordinates(p, τ)
+            _, _, Gϕ, Gt, _ = Krang._θ_at(Krang.θ_motion(p), τ, Val(3))
+            (c[3], Gϕ, Gt, c[6])
+        end
+        # vortical, mid inclination: before and after the equator-side turning point (τ ≈ 0.54);
+        # pristine Krang took the second leg as indirect (Gϕ off by 0.2, νθ flipped)
+        p = Krang.SlowLightIntensityPixel(Kerr(0.99), -0.27225, -0.225, 0.8)
+        for (τ, θ, Gϕ, Gt, νθ) in [(0.3, 0.8485130612335592, 0.5539109713848771, 0.13740920813112042, false),
+                                    (0.62, 0.858009384957387, 1.1140895421045862, 0.27460473143906183, true),
+                                    (0.7, 0.8535467677551235, 1.2543493310545086, 0.308974887932156, true)]
+            r = θside(p, τ)
+            @test collect(r[1:3]) ≈ [θ, Gϕ, Gt] rtol = 1e-11
+            @test r[4] == νθ
+            # mirror geodesic (α, −β, π − θo): θ ↦ π − θ, same Gϕ and Gt, opposite νθ
+            rm = θside(Krang.SlowLightIntensityPixel(Kerr(0.99), -0.27225, 0.225, π - 0.8), τ)
+            @test collect(rm[1:3]) ≈ [π - θ, Gϕ, Gt] rtol = 1e-11
+            @test rm[4] == !νθ
+        end
+        # θs-driven API: both in-cone crossings of θs = 0.858 are labelled (pristine: only the first)
+        τs = sort([Krang.Gθ(p, 0.858, isindir, n)[1] for n in 0:3, isindir in (true, false) if Krang.Gθ(p, 0.858, isindir, n)[end]])
+        @test τs[1:2] ≈ [0.4386742835398669, 0.6202422123581879] rtol = 1e-10
+        @test all(>(p.total_mino_time), τs[3:end])
+        # every label round-trips through emission_inclination
+        for n in 0:3, isindir in (true, false)
+            τ, _, _, _, _, ok = Krang.Gθ(p, 0.858, isindir, n)
+            ok || continue
+            @test Krang.emission_inclination(p, τ)[5:6] == (n, isindir)
+        end
+        # θs-API νθ: emission_radius / fast_light / emission_coordinates agree (pristine: out of the cone the first two
+        # dropped the θs > π/2 flip)
+        for (α, β, θo) in ((3.0, 2.0, π / 4), (3.0, -2.0, 3π / 4), (-0.27225, -0.225, 0.8)), θs in (0.3, 0.83, 1.2, 2.0, 2.9),
+            n in 0:2, isindir in (true, false)
+            q = Krang.SlowLightIntensityPixel(Kerr(0.99), α, β, θo)
+            ec = Krang.emission_coordinates(q, θs, isindir, n)
+            ec[end] || continue
+            @test Krang.emission_radius(q, θs, isindir, n)[3] == ec[5]
+            @test Krang.emission_coordinates_fast_light(q, θs, isindir, n)[4] == ec[5]
         end
     end
 

@@ -290,7 +290,8 @@ Calculate the absolute value of Gθo divided by Gθhat for a given pixel.
 - The absolute value of Gθo divided by Gθhat of the pixel.
 """
 function absGθo_Gθhat(pix::AbstractPixel)
-    return _absGθo_Gθhat(metric(pix), inclination(pix), η(pix), λ(pix))
+    tm = θ_motion(pix)
+    return tm.τo, tm.τhat
 end
 
 """
@@ -305,7 +306,8 @@ Calculate the absolute value of Gϕo divided by Gϕhat for a given pixel.
 - The absolute value of Gϕo divided by Gϕhat of the pixel.
 """
 function absGϕo_Gϕhat(pix::AbstractPixel)
-    return _absGϕo_Gϕhat(metric(pix), inclination(pix), η(pix), λ(pix))
+    tm = θ_motion(pix)
+    return tm.Go_ϕ, tm.Ghat_ϕ
 end
 
 """
@@ -320,5 +322,6 @@ Calculate the absolute value of Gto divided by Gthat for a given pixel.
 - The absolute value of Gto divided by Gthat of the pixel.
 """
 function absGto_Gthat(pix::AbstractPixel)
-    return _absGto_Gthat(metric(pix), inclination(pix), η(pix), λ(pix))
+    tm = θ_motion(pix)
+    return tm.Go_t, tm.Ghat_t
 end

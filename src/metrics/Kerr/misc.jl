@@ -101,29 +101,6 @@ end
     -s * atan(β, α) - T(π) / 2 - T(n) * σ * T(π)
 end
 
-# Legendre Π(n;φ|m) via Carlson with caller-supplied cos²φ and p = 1−n·sin²φ.
-# Exact complement forms avoid the 1-x cancellations of the Legendre API when n→1.
-@inline function _Pi_stable(n::T, m::T, sinφ::T, cos2φ::T, p::T) where {T}
-    y = one(T) - m * sinφ * sinφ
-    drf, _ = JacobiElliptic.CarlsonAlg.DRF(cos2φ, y, one(T))
-    drj, _ = JacobiElliptic.CarlsonAlg.DRJ(cos2φ, y, one(T), p)
-    sinφ * (drf + (n / 3) * sinφ * sinφ * drj)
-end
-
-# λ·Gϕ limit for a pole-grazing pixel (off-axis observer): π per axis crossing,
-# crossings passed by Mino time = n + isindir. Sign is irrelevant mod 2π.
-@inline _pole_λGϕ_limit(::Type{T}, n, isindir) where {T} = (n + isindir) * T(π)
-
-# True when 1-up = λ²/(a²(1-um)) is below the Carlson-RJ resolution (≈eps²): the geodesic
-# grazes the pole within roundoff and the λ·Gϕ limit is exact to O(λ). In this window the
-# limit and the direct product agree to machine precision, so the exact cutoff is uncritical.
-@inline function _is_pole_grazing(metric::Kerr{T}, η, λ) where {T}
-    a2 = metric.spin^2
-    Δθ = (1 - (η + λ^2) / a2) / 2
-    um = Δθ - √(Δθ^2 + η / a2)
-    λ^2 / (a2 * (1 - um)) < 1024 * eps(T)^2
-end
-
 function R1(α, φ, j)
     #FIXME: This function is undefined when n=1 in Pi(n, ϕ, m) and when α^2 =1
     epsT = eps(α)
@@ -206,13 +183,6 @@ end
 # (⇒ negative total_mino_time ⇒ kernel early-exit ⇒ black pixel). Clamp to the largest modulus < 1.
 @inline _case3_modulus(A::T, B::T, r21::T) where {T} =
     min(((A + B)^2 - r21^2) / (4 * A * B), prevfloat(one(T)))
-
-# Numerically-stable upper root u₊ of the θ-potential: up = Δθ + disc, disc = √(Δθ²+η/a²).
-# For Δθ<0 (near-equatorial geodesics, |Δθ| ≫ disc) this is a catastrophic cancellation — in F32 up
-# rounds toward 0, poisoning every θ-integral (Gt → 0/0 NaN; Gϕ/Gθ silently wrong). The conjugate
-# form (disc − Δθ is a sum of positives for Δθ<0) is exact and cancellation-free; for Δθ≥0 the direct
-# sum is already accurate. Callers still clamp up at the pole via min(up, 1).
-@inline _uplus(Δθ::T, disc::T, ηa2::T) where {T} = Δθ < zero(T) ? ηa2 / (disc - Δθ) : Δθ + disc
 
 # Accurate Jacobi cn/sn/sc for the radial inversions (_rs_case*) and the fast-path Jacobi init near unit
 # modulus. JacobiElliptic's default (Carlson) computes these via cos/sin(am); `am` switches to the A&S
@@ -1892,9 +1862,212 @@ end
     return -(a2 * num / den + b1), X4 > zero(T), true
 end
 
+
 ##----------------------------------------------------------------------------------------------------------------------
 # Inclination functions
+#
+# The polar motion is one Jacobi argument, linear in Mino time, for ordinary (η ≥ 0) and vortical (η < 0) geodesics:
+#   w(τ) = (τo + σ·τ)/tempfac,  u = cos²θ ∈ roots u₋ < u₊ of the θ-potential
+#   ordinary:  cosθ = √u₊·sn(w|k),             k = u₊/u₋,      turning points at w = (2l+1)K
+#   vortical:  cosθ = sign(cosθo)·√u₋·dn(w|k), k = 1 − u₊/u₋, turning points at w = lK
+# The θ-side Mino integrals (Gθ = τ, Gϕ = ∫dτ/sin²θ, Gt = ∫cos²θ dτ) are quasi-periodic in w:
+#   G = σ·(j·Ĝ + (−1)ʲ·P(sn w) − Go),  j = round(w/2K),
+# with P the principal-branch (|w| ≤ K) integral in Carlson form. Between two consecutive turning points θ sweeps its
+# whole range once, so a reachable inclination θs is crossed exactly once there.
 ##----------------------------------------------------------------------------------------------------------------------
+
+# Roots u₋ ≤ u₊ of the θ-potential in u = cos²θ: a²(u − u₊)(u − u₋) = a²u² − B·u − η, B = a² − η − λ².
+# Spin-0 safe (a²-scaled: u₊ and a²u₋ stay finite as a → 0) and cancellation-free: the discriminant as
+# √((a² + η − λ²)² + 4ηλ²) (an exact square at λ = 0), the non-cancelling root directly, the other from u₊u₋ = −η/a²;
+# 1 − u₊ = λ²/(a²(1 − u₋)) (the direct difference cancels for pole-grazing rays).
+@inline function _θ_roots(a2, η, λ)
+    λ2 = λ^2
+    B = a2 - η - λ2
+    D = √max((a2 + η - λ2)^2 + 4 * η * λ2, zero(B))
+    up, um_a2 = B < zero(B) ? (2η / (D - B), (B - D) / 2) : ((B + D) / (2a2), -2a2 * η / (B + D))
+    (up = min(up, one(up)), um_a2, one_m_up = λ2 / (a2 - um_a2))
+end
+
+# (sn, cn, dn)(u|m); sn, cn fold accurately near unit modulus (see `_sn_acc`), dn from Pythagoras.
+@inline function _jacobi_sncndn(u::T, m::T) where {T}
+    sn = _sn_acc(u, m)
+    cn = _cn_acc(u, m)
+    sn, cn, √max(one(T) - m * sn * sn, zero(T))
+end
+
+# Principal-branch (|w| ≤ K) integrals at the Jacobi state (sn, cn², dn²) of w, Carlson form:
+# (w = F(am w|k), Pϕ, Pt); `Val(N)` evaluates the first N of them (R_F; + R_J; + R_D).
+@inline function _θ_principal(P, sn::T, cn2::T, dn2::T, ::Val{N}) where {T,N}
+    rf, _ = JacobiElliptic.CarlsonAlg.DRF(cn2, dn2, one(T))
+    w = sn * rf
+    N == 1 && return w, zero(T), zero(T)
+    sn2 = sn * sn
+    rj, _ = JacobiElliptic.CarlsonAlg.DRJ(cn2, dn2, one(T), P.p0 + P.p1 * cn2)
+    Pϕ = sn * muladd(P.ϕ_rj * sn2, rj, P.ϕ_rf * rf)
+    N == 2 && return w, Pϕ, zero(T)
+    rd, _ = JacobiElliptic.CarlsonAlg.DRD(cn2, dn2, one(T))
+    w, Pϕ, sn * muladd(P.t_rd * sn2, rd, P.t_rf * rf)
+end
+
+"""
+    ThetaMotion{T}
+
+θ side of the null geodesic arriving at screen point (α, β) of an observer at inclination θo, as the Jacobi argument
+`w(τ) = (τo + σ·τ)/tempfac` with parameter `k` (see the "Inclination functions" section). Built by [`θ_motion`](@ref);
+evaluated at Mino time τ by [`_θ_at`](@ref) and at an inclination crossing by [`_θ_crossing`](@ref).
+"""
+struct ThetaMotion{T}
+    α::T
+    β::T
+    cosθo::T
+    signβ::T            # β < 0 ? -1 : 1 (at β = 0 both directions give the same θ(τ))
+    σ::T                # direction of w(τ): signβ, times sign(cosθo) for vortical
+    isvortical::Bool
+    k::T
+    tempfac::T          # 1/√|u₋a²|
+    up::T               # u₊ (capped at the pole), u₋, 1 − u₊, u₊ − u₋ (u₋ and u₊ − u₋: vortical only, ∞ at a = 0)
+    um::T
+    one_m_up::T
+    up_m_um::T
+    cos_sn::T           # cosθ = cos_sn·sn + cos_dn·dn
+    cos_dn::T
+    P::NamedTuple{(:p0, :p1, :ϕ_rf, :ϕ_rj, :t_rf, :t_rd),NTuple{6,T}}  # integrands of `_θ_principal`
+    τo::T               # Go and Ĝ of (Gθ, Gϕ, Gt); Goθ = τo = tempfac·w(0), Ĝθ = τhat = tempfac·2K
+    τhat::T
+    Go_ϕ::T
+    Ghat_ϕ::T
+    Go_t::T
+    Ghat_t::T
+    onaxis::Bool        # observer within the on-axis window: exact azimuth limit
+    pole_grazing::Bool  # 1 − u₊ below the Carlson-R_J resolution: λ·Gϕ → π per pole passage
+end
+
+"""
+    θ_motion(pix)
+    θ_motion(metric, θo, η, λ, α, β)
+
+[`ThetaMotion`](@ref) of a pixel's geodesic.
+"""
+@inline θ_motion(pix::AbstractPixel) = θ_motion(metric(pix), inclination(pix), η(pix), λ(pix), screen_coordinate(pix)...)
+@inline θ_motion(met::Kerr, θo, η, λ, α, β) = _θ_motion(met, θo, η, λ, α, β, nothing)
+
+# `cached`: the pixel's ((τo, τhat), (Go_ϕ, Ĝϕ), (Go_t, Ĝt)), or `nothing` to compute them.
+@inline function _θ_motion(met::Kerr, θo, η, λ, α, β, cached)
+    a2 = met.spin^2
+    (; up, um_a2, one_m_up) = _θ_roots(a2, η, λ)
+    um = um_a2 / a2                 # vortical only (a ≠ 0)
+    up_m_um, one_m_um = up - um, 1 - um
+    isvortical = η < zero(η)
+    cosθo = cos(θo)
+    uo = cosθo^2
+    signθo = θo > oftype(cosθo, π / 2) ? -one(cosθo) : one(cosθo)   # no Float64 on the GPU
+    signβ = β < zero(β) ? -one(cosθo) : one(cosθo)
+    tempfac = inv(√abs(um_a2))
+    if isvortical
+        k = 1 - up / um
+        argo = clamp((uo - um) / up_m_um, zero(up), one(up))
+        sn_o, cn2_o = √argo, 1 - argo
+        σ = signθo * signβ
+        cos_sn, cos_dn = zero(um), signθo * √um
+        ϕ_rf = tempfac / one_m_um
+        p1 = up_m_um / one_m_um                                  # Π characteristic n = (u₊−u₋)/(1−u₋)
+        P = (p0 = one_m_up / one_m_um, p1 = p1, ϕ_rf = ϕ_rf, ϕ_rj = ϕ_rf * p1 / 3,
+            t_rf = tempfac * um, t_rd = -tempfac * um * k / 3)    # ∫u dτ = tempfac·u₋·E(am w)
+    else
+        k = up * a2 / um_a2                                      # = u₊/u₋
+        sn_o = clamp(cosθo / √up, -one(up), one(up))
+        cn2_o = 1 - sn_o^2
+        σ = signβ
+        cos_sn, cos_dn = √up, zero(up)
+        P = (p0 = one_m_up, p1 = up, ϕ_rf = tempfac, ϕ_rj = tempfac * up / 3,  # Π characteristic n = u₊
+            t_rf = zero(up), t_rd = tempfac * up / 3)              # ∫u dτ = tempfac·u₊·(w − E(am w))/k
+    end
+    (τo, τhat), (Go_ϕ, Ghat_ϕ), (Go_t, Ghat_t) = _θ_observer_integrals(cached, P, k, tempfac, sn_o, cn2_o, 1 - k * sn_o^2)
+    T = typeof(tempfac)
+    ThetaMotion{T}(α, β, cosθo, signβ, σ, isvortical, k, tempfac, up, um, one_m_up, up_m_um, cos_sn, cos_dn, P,
+        τo, τhat, Go_ϕ, Ghat_ϕ, Go_t, Ghat_t, _is_onaxis(θo), one_m_up < 1024 * eps(T)^2)
+end
+
+@inline _θ_observer_integrals(cached, P, k, tempfac, sn_o, cn2_o, dn2_o) = cached
+@inline function _θ_observer_integrals(::Nothing, P, k, tempfac, sn_o, cn2_o, dn2_o)
+    wo, Go_ϕ, Go_t = _θ_principal(P, sn_o, cn2_o, dn2_o, Val(3))
+    K, Kϕ, Kt = _θ_principal(P, one(sn_o), zero(sn_o), 1 - k, Val(3))   # complete: sn = 1, cn = 0
+    (tempfac * wo, 2 * tempfac * K), (Go_ϕ, 2 * Kϕ), (Go_t, 2 * Kt)
+end
+
+@inline _θ_w(tm::ThetaMotion, τ) = (tm.τo + tm.σ * τ) / tm.tempfac
+@inline _θ_cos(tm::ThetaMotion, sn, dn) = tm.cos_sn * sn + tm.cos_dn * dn
+# polar direction (νθ ⟺ cosθ increasing in τ): d cosθ/dτ ∝ signβ·cn (ordinary), signβ·sn·cn (vortical)
+@inline _θ_νθ(tm::ThetaMotion, sn, cn) = tm.signβ * cn * (tm.isvortical ? sn : one(sn)) > zero(sn)
+
+# (Gθ, Gϕ, Gt) at quasi-period j, s = ±1 the sign of the principal branch, (sn, cn², dn²) its Jacobi state.
+@inline function _θ_G(tm::ThetaMotion{T}, j, s, sn::T, cn2::T, dn2::T, sv::Val) where {T}
+    w, Pϕ, Pt = _θ_principal(tm.P, sn, cn2, dn2, sv)
+    (tm.σ * (muladd(j, tm.τhat, s * tm.tempfac * w) - tm.τo),
+        tm.σ * (muladd(j, tm.Ghat_ϕ, s * Pϕ) - tm.Go_ϕ),
+        tm.σ * (muladd(j, tm.Ghat_t, s * Pt) - tm.Go_t))
+end
+
+"""
+    _θ_at(tm, τ, Val(N)) -> (cosθ, νθ, Gϕ, Gt, j)
+
+θ side at Mino time τ: the Jacobi state of `w(τ)` gives cosθ and the polar direction; `Gϕ`, `Gt` as in `_θ_principal`
+(`Val(2)`: no `Gt`). `|j|` counts the pole passages.
+"""
+@inline function _θ_at(tm::ThetaMotion{T}, τ::T, sv::Val) where {T}
+    sn, cn, dn = _jacobi_sncndn(_θ_w(tm, τ), tm.k)
+    j = round((tm.τo + tm.σ * τ) / tm.τhat)
+    _, Gϕ, Gt = _θ_G(tm, j, iszero(rem(j, 2)) ? one(T) : -one(T), sn, cn * cn, dn * dn, sv)
+    _θ_cos(tm, sn, dn), _θ_νθ(tm, sn, cn), Gϕ, Gt, j
+end
+
+# λ·Gϕ with its degenerate limits: on-axis observer (screen azimuth + π per completed θ period), and a pole-grazing
+# ray of an off-axis observer (π per pole passage, |j| of them; the sign is irrelevant mod 2π).
+@inline _λGϕ(tm::ThetaMotion{T}, λ, Gϕ, j, τ) where {T} =
+    tm.onaxis ? _onaxis_λGϕ_limit(tm.α, tm.β, tm.cosθo, floor(τ / tm.τhat)) :
+    tm.pole_grazing ? j * T(π) :
+    λ * Gϕ
+
+# Image labels of an inclination crossing. m = n + isindir is the number of θ turning points passed before it (one
+# crossing between consecutive turning points); m₀ = 1 when the ray must turn before first reaching θs. Inside the
+# cone (|cosθs| < |cosθo|) isindir = m₀ and n counts the crossings; outside it every n ≡ m₀ (mod 2) has a direct
+# (isindir = false) and an indirect image.
+@inline _θ_m0(tm::ThetaMotion, cosθs) =
+    tm.σ * (tm.isvortical ? cosθs^2 - tm.cosθo^2 : cosθs - tm.cosθo) >= zero(cosθs) ? 0 : 1
+@inline _θ_isindir(tm::ThetaMotion, cosθs, m, m0) = abs(cosθs) < abs(tm.cosθo) ? m0 == 1 : isodd(m - m0)
+
+"""
+    _θ_crossing(tm, θs, isindir, n, Val(N)) -> (; ok, G = (Gθ, Gϕ, Gt), Ps = principal (Gθ, Gϕ, Gt) at θs, j, νθ)
+
+The crossing of inclination θs labelled `(isindir, n)` (see `_θ_isindir`); `Gθ` is its Mino time. `ok = false` when θs
+is out of reach or the label names no crossing.
+"""
+@inline function _θ_crossing(tm::ThetaMotion{T}, θs::T, isindir, n, sv::Val) where {T}
+    cosθs = cos(θs)
+    sinθs2 = (1 - cosθs) * (1 + cosθs)
+    # principal Jacobi state where θ = θs (sn ≥ 0 for vortical), u₊ − cos²θs = sin²θs − (1 − u₊)
+    if tm.isvortical
+        cn2 = max(sinθs2 - tm.one_m_up, zero(T)) / tm.up_m_um
+        sn2 = cn2 > one(T) / 2 ? (cosθs^2 - tm.um) / tm.up_m_um : 1 - cn2
+        reachable = (zero(T) < sn2 < one(T)) & ((cosθs < zero(T)) == (tm.cos_dn < zero(T)))
+        sn = √max(sn2, zero(T))
+    else
+        sn = cosθs / √tm.up
+        cn2 = max(sinθs2 - tm.one_m_up, zero(T)) / tm.up
+        reachable = -one(T) < sn < one(T)
+    end
+    m0 = _θ_m0(tm, cosθs)
+    m = n + isindir
+    ok = reachable & (m >= m0) & (isindir == _θ_isindir(tm, cosθs, m, m0))
+    l = tm.σ * m                       # turning-point interval of the crossing, in w
+    s = iszero(rem(l, 2)) ? one(T) : -one(T)
+    j = tm.isvortical ? ceil(l / 2) : l
+    w, Pϕ, Pt = _θ_principal(tm.P, sn, cn2, one(T) - tm.k * sn^2, sv)
+    G = (tm.σ * (muladd(j, tm.τhat, s * tm.tempfac * w) - tm.τo),
+        tm.σ * (muladd(j, tm.Ghat_ϕ, s * Pϕ) - tm.Go_ϕ),
+        tm.σ * (muladd(j, tm.Ghat_t, s * Pt) - tm.Go_t))
+    (; ok, G, Ps = (tm.tempfac * w, Pϕ, Pt), j, νθ = (tm.signβ > zero(T)) == iseven(m))
+end
 
 """
 Mino time of trajectory between two inclinations for a given screen coordinate
@@ -1910,6 +2083,14 @@ function mino_time(pix::AbstractPixel, θs, isindir, n)
     return Gθ(pix, θs, isindir, n)[1]
 end
 
+# (G, principal G at θs, Go, Ĝ, isvortical, ok) of the i-th θ-side integral (Gθ, Gϕ, Gt) at a labelled crossing.
+@inline function _G_labelled(pix::AbstractPixel, θs::T, isindir, n, sv::Val{i}) where {T,i}
+    tm = θ_motion(pix)
+    c = _θ_crossing(tm, θs, isindir, n, sv)
+    Go, Ghat = ((tm.τo, tm.τhat), (tm.Go_ϕ, tm.Ghat_ϕ), (tm.Go_t, tm.Ghat_t))[i]
+    c.ok ? (c.G[i], c.Ps[i], Go, Ghat, tm.isvortical, true) : (zero(T), zero(T), Go, Ghat, tm.isvortical, false)
+end
+
 """
 Returns the antiderivative \$G_\\theta=\\int\\frac{d\\theta}{\\sqrt{\\Theta(\\theta)}}\$.
 See [`θ_potential(x)`](@ref) for an implementation of \$\\Theta(\theta)\$.
@@ -1921,348 +2102,18 @@ See [`θ_potential(x)`](@ref) for an implementation of \$\\Theta(\theta)\$.
 - `isindir` : Is the path direct or indirect?
 - `n` : nth image ordered by minotime
 """
-@inline function Gθ(
-    pix::AbstractPixel,
-    θs::T,
-    isindir,
-    n,
-)::Tuple{T,T,T,T,Bool,Bool} where {T}
-    _, β = screen_coordinate(pix)
-    met = metric(pix)
-    θo = inclination(pix)
-    signβ = _signβ(β)
-    ηtemp = η(pix)
-    λtemp = λ(pix)
+@inline Gθ(pix::AbstractPixel, θs, isindir, n) = _G_labelled(pix, θs, isindir, n, Val(1))
+@inline Gϕ(pix::AbstractPixel, θs, isindir, n) = _G_labelled(pix, θs, isindir, n, Val(2))
+@inline Gt(pix::AbstractPixel, θs, isindir, n) = _G_labelled(pix, θs, isindir, n, Val(3))
 
-    a = met.spin
-    a2 = a^2
-    Go, Ghat = absGθo_Gθhat(pix)
-    Gs, minotime, isvortical = zero(T), zero(T), ηtemp < zero(T)
-
-    cosθs = cos(θs)
-    cosθo = cos(θo)
-    isincone = abs(cosθs) < abs(cosθo)
-    if isincone && (isindir != ((signβ > 0) ⊻ (θo > T(π / 2))))
-        return minotime, Gs, Go, Ghat, isvortical, false
-    end
-    if ((((signβ < 0) ⊻ (θs > T(π / 2))) ⊻ (n % 2 == 1)) && !isincone && !isvortical) ||
-       (isvortical && ((θo >= T(π / 2)) ⊻ (θs > T(π / 2))))
-        return minotime, Gs, Go, Ghat, isvortical, false
-    end
-
-    Δθ = (1 - (ηtemp + λtemp^2) / a2) / 2
-    Δθ2 = Δθ^2
-    desc = √(Δθ2 + ηtemp / a2)
-    up = min(_uplus(Δθ, desc, ηtemp / a2), one(T))
-    um = Δθ - desc
-    m = up / um
-    k = m
-
-    #isvortical = η < 0.
-    args = zero(T)
-    k = zero(T)
-    if isvortical
-        args = (cosθs^2 - um) / (up - um)
-        k = 1 - m
-        if !(zero(T) < args < 1)
-            return minotime, Gs, Go, Ghat, isvortical, false
-        end
-        tempfac = 1 / √abs(um * a2)
-        Go *= (θs > T(π / 2) ? -1 : 1)
-        Gs = (θs > T(π / 2) ? -1 : 1) * tempfac * JacobiElliptic.F(asin(√args), k)
-    else
-        args = cosθs / √(up)
-        k = m
-        if !(-1 < args < 1)
-            return zero(T), zero(T), zero(T), zero(T), isvortical, false
-        end
-        tempfac = 1 / √abs(um * a^2)
-        Gs = tempfac * JacobiElliptic.F(asin(args), k)
-    end
-
-    νθ = isincone ? (n % 2 == 1) ⊻ (θo > θs) : !isindir ⊻ (θs > T(π / 2))
-    minotime = (
-        isindir ? (n + 1) * Ghat - signβ * Go - (-1)^νθ * Gs :
-        n * Ghat - signβ * Go - (-1)^νθ * Gs
-    ) #Sign of Go indicates whether the ray is from the forward cone or the rear cone
-    return minotime, Gs, Go, Ghat, isvortical, true
-end
-
-function Gs(pix::AbstractPixel, τ::T) where {T}
-    α, β = screen_coordinate(pix)
-    θo = inclination(pix)
-    met = metric(pix)
-    ηtemp = η(met, α, β, θo)
-    λtemp = λ(met, α, θo)
-    signβ = _signβ(β)
-
-    τ == T(NaN) && return T(NaN)
-    a = met.spin
-
-    Go, Ghat = absGθo_Gθhat(pix)
-    Gs, isvortical = zero(T), ηtemp < zero(T)
-
-    Δθ = T(0.5) * (1 - (ηtemp + λtemp^2) / a^2)
-    disc = √(Δθ^2 + ηtemp / a^2)
-    up = min(_uplus(Δθ, disc, ηtemp / a^2), one(T))
-    um = Δθ - disc
-    m = up / um
-    k = m
-
-    argo = zero(T)
-    k = zero(T)
-    tempfac = 1 / √abs(um * a^2)
-
-    if isvortical
-        argo = (cos(θo)^2 - um) / (up - um)
-        k = 1 - m
-        tempfac = 1 / √abs(um * a^2)
-        Δτtemp = (τ % Ghat + (θo > T(π / 2) ? -1 : 1) * signβ * Go)
-        n = floor(τ / Ghat)
-        Δτ =
-            (θo > T(π / 2) ? -1 : 1) *
-            abs(argmin(abs, [(-1)^n * signβ * (Ghat - Δτtemp), (-1)^n * signβ * Δτtemp]))
-    else
-        argo = cos(θo) / √(up)
-        k = m
-        tempfac = inv(√abs(um * a^2))
-        Δτtemp = (τ % Ghat + signβ * Go)
-        n = floor(τ / Ghat)
-        Δτ = argmin(abs, [(-1)^n * signβ * (Ghat - Δτtemp), (-1)^n * signβ * Δτtemp])
-    end
-
-    return Δτ
-end
-
-@inline function Gϕ(pix::AbstractPixel, θs::T, isindir, n) where {T}
-    α, β = screen_coordinate(pix)
-    met = metric(pix)
-    θo = inclination(pix)
-
-    signβ = _signβ(β)
-    ηtemp = η(met, α, β, θo)
-    λtemp = λ(met, α, θo)
-
-    a = met.spin
-    Go, Ghat = absGϕo_Gϕhat(pix)
-    Gs, ans, isvortical = zero(T), zero(T), ηtemp < zero(T)
-
-    isincone = abs(cos(θs)) < abs(cos(θo))
-    if isincone && (isindir != ((signβ > zero(T)) ⊻ (θo > T(π / 2))))
-        return ans, Gs, Go, Ghat, isvortical, false
-    end
-    if (
-        (((signβ < zero(T)) ⊻ (θs > T(π / 2))) ⊻ (n % 2 == 1)) && !isincone && !isvortical
-    ) || (isvortical && ((θo >= T(π / 2)) ⊻ (θs > T(π / 2))))
-        return ans, Gs, Go, Ghat, isvortical, false
-    end
-
-    Δθ = (1 - (ηtemp + λtemp^2) / a^2) / T(2)
-    disc = √(Δθ^2 + ηtemp / a^2)
-    up = min(_uplus(Δθ, disc, ηtemp / a^2), one(T))
-    um = Δθ - disc
-    one_m_up = λtemp^2 / (a^2 * (1 - um))   # (1-up)(1-um) = λ²/a² exactly
-    m = up / um
-
-    cosθs = cos(θs)
-    sinθs2 = (1 - cosθs) * (1 + cosθs)
-    if isvortical
-        args = (cosθs^2 - um) / (up - um)
-        k = 1 - m
-        if !(zero(T) < args < 1)
-            return ans, Gs, Go, Ghat, isvortical, false
-        end
-        tempfac = inv((1 - um) * √abs(um * a^2))
-        argn = (up - um) / (1 - um)
-        ps = max(sinθs2, one_m_up) / (1 - um)                  # = 1 - argn·args
-        cos2φs = max(sinθs2 - one_m_up, zero(T)) / (up - um)   # = 1 - args
-        Go = ((θs > T(π / 2)) ? -1 : 1) * Go
-        Gs = ((θs > T(π / 2)) ? -1 : 1) * tempfac * _Pi_stable(argn, k, √args, cos2φs, ps)
-    else
-        args = cosθs / √(up)
-        if !(-1 < args < 1)
-            return ans, Gs, Go, Ghat, isvortical, false
-        end
-        tempfac = inv(√abs(um * a^2))
-        ps = max(sinθs2, one_m_up)                             # = 1 - up·args²
-        cos2φs = max(sinθs2 - one_m_up, zero(T)) / up          # = 1 - args²
-        Gs = tempfac * _Pi_stable(up, m, args, cos2φs, ps)
-    end
-
-    νθ = isincone ? (n % 2 == 1) ⊻ (θo > θs) : !isindir ⊻ (θs > T(π / 2))
-    ans = (
-        isindir ? (n + 1) * Ghat - signβ * Go + (νθ ? 1 : -1) * Gs :
-        n * Ghat - signβ * Go + (νθ ? 1 : -1) * Gs
-    ) #Sign of Go indicates whether the ray is from the forward cone or the rear cone
-    return ans, Gs, Go, Ghat, isvortical, true
-end
-
-@inline function Gt(pix::AbstractPixel, θs::T, isindir, n) where {T}
-    α, β = screen_coordinate(pix)
-    met = metric(pix)
-    θo = inclination(pix)
-    signβ = _signβ(β)
-
-    ηtemp = η(met, α, β, θo)
-    λtemp = λ(met, α, θo)
-    a = met.spin
-    Go, Ghat = absGto_Gthat(pix)
-    Gs, ans, isvortical = zero(T), zero(T), ηtemp < zero(T)
-
-    isincone = abs(cos(θs)) < abs(cos(θo))
-    if isincone && (isindir != ((signβ > zero(T)) ⊻ (θo > T(π / 2))))
-        return ans, Gs, Go, Ghat, isvortical, false
-    end
-    if (
-        (((signβ < zero(T)) ⊻ (θs > T(π / 2))) ⊻ (n % 2 == 1)) && !isincone && !isvortical
-    ) || (isvortical && ((θo >= T(π / 2)) ⊻ (θs > T(π / 2))))
-        return ans, Gs, Go, Ghat, isvortical, false
-    end
-
-    Δθ = (1 - (ηtemp + λtemp^2) / a^2) / T(2)
-    disc = √(Δθ^2 + ηtemp / a^2)
-    up = min(_uplus(Δθ, disc, ηtemp / a^2), one(T))
-    um = Δθ - disc
-    m = up / um
-    k = m
-
-    #isvortical = η < 0.
-    args = zero(T)
-    #k = 0
-    if isvortical
-        args = (cos(θs)^2 - um) / (up - um)
-        k = 1 - m
-        if !(zero(T) < args < 1)
-            return ans, Gs, Go, Ghat, isvortical, false
-        end
-        tempfac = √abs(um / a^2)
-        Go *= ((θs > T(π / 2)) ? -1 : 1)
-        Gs = ((θs > T(π / 2)) ? -1 : 1) * tempfac * JacobiElliptic.E(asin(√args), k)
-
-    else
-        args = cos(θs) / √(up)
-        #k = abs(m)
-        if !(-1 < args < 1)
-            return ans, Gs, Go, Ghat, isvortical, false
-        end
-        tempfac = -2 * up * inv(√abs(um * a^2))
-        Gs =
-            tempfac * (JacobiElliptic.E(asin(args), k) - JacobiElliptic.F(asin(args), k)) /
-            (2k)
-    end
-
-    νθ = isincone ? (n % 2 == 1) ⊻ (θo > θs) : !isindir ⊻ (θs > T(π / 2))
-    ans = (
-        isindir ? (n + 1) * Ghat - signβ * Go + (νθ ? 1 : -1) * Gs :
-        n * Ghat - signβ * Go + (νθ ? 1 : -1) * Gs
-    ) #Sign of Go indicates whether the ray is from the forward cone or the rear cone
-    return ans, Gs, Go, Ghat, isvortical, true
-end
+# principal Gθ at the inclination reached at Mino time τ
+Gs(pix::AbstractPixel, τ) = emission_inclination(pix, τ)[2]
 
 ##----------------------------------------------------------------------------------------------------------------------
 # SlowLightIntensityCachedPixel utility functions
 ##----------------------------------------------------------------------------------------------------------------------
 
-@inline function _absGθo_Gθhat(metric::Kerr{T}, θo, η, λ)::NTuple{2,T} where {T}
-    a = metric.spin
-    a2 = a^2
-    Go, Ghat, isvortical = zero(T), zero(T), η < zero(T)
-
-    Δθ = (1 - (η + λ^2) / a2) / 2
-    Δθ2 = Δθ^2
-    desc = √max(Δθ2 + η / a2, zero(T))
-    up = min(_uplus(Δθ, desc, η / a2), one(T))
-    um = Δθ - desc
-    m = up / um
-    k = m
-
-    argo = zero(T)
-    k = zero(T)
-
-    cosθo = cos(θo)
-    if isvortical
-        argo = clamp((cosθo^2 - um) / (up - um), zero(T), one(T))
-        k = 1 - m
-        tempfac = 1 / √abs(um * a2)
-        Go = tempfac * JacobiElliptic.F(asin(√argo), k)
-        Ghat = 2 * tempfac * JacobiElliptic.K(k)
-    else
-        argo = clamp(cosθo / √(up), -one(T), one(T))
-        k = m
-        tempfac = 1 / √abs(um * a^2)
-        Go = tempfac * JacobiElliptic.F(asin(argo), k)
-        Ghat = 2 * tempfac * JacobiElliptic.K(k)
-    end
-
-    return Go, Ghat
-end
-
-@inline function _absGϕo_Gϕhat(metric::Kerr{T}, θo, η, λ)::NTuple{2,T} where {T}
-
-    a = metric.spin
-    isvortical = η < zero(T)
-
-    Δθ = (1 - (η + λ^2) / a^2) / T(2)
-    disc = √(Δθ^2 + η / a^2)
-    up = min(_uplus(Δθ, disc, η / a^2), one(T))
-    um = Δθ - disc
-    one_m_up = λ^2 / (a^2 * (1 - um))   # (1-up)(1-um) = λ²/a² exactly; direct 1-up cancels at small λ
-    m = up / um
-
-    cosθo = cos(θo)
-    sinθo2 = (1 - cosθo) * (1 + cosθo)
-    if isvortical
-        argo = clamp((cosθo^2 - um) / (up - um), zero(T), one(T))
-        k = 1 - m
-        tempfac = inv((1 - um) * √abs(um * a^2))
-        argn = (up - um) / (1 - um)
-        po = max(sinθo2, one_m_up) / (1 - um)                  # = 1 - argn·argo
-        cos2φo = max(sinθo2 - one_m_up, zero(T)) / (up - um)   # = 1 - argo
-        Go = tempfac * _Pi_stable(argn, k, √argo, cos2φo, po)
-        Ghat = 2tempfac * _Pi_stable(argn, k, one(T), zero(T), one_m_up / (1 - um))
-    else
-        argo = clamp(cosθo / √(up), -one(T), one(T))
-        tempfac = inv(√abs(um * a^2))
-        po = max(sinθo2, one_m_up)                             # = 1 - up·argo²
-        cos2φo = max(sinθo2 - one_m_up, zero(T)) / up          # = 1 - argo²
-        Go = tempfac * _Pi_stable(up, m, argo, cos2φo, po)
-        Ghat = 2tempfac * _Pi_stable(up, m, one(T), zero(T), one_m_up)
-    end
-
-    return Go, Ghat
-end
-
-@inline function _absGto_Gthat(metric::Kerr{T}, θo, η, λ)::NTuple{2,T} where {T}
-    a = metric.spin
-    Go, Ghat, isvortical = zero(T), zero(T), η < zero(T)
-
-    Δθ = (1 - (η + λ^2) / a^2) / T(2)
-    disc = √(Δθ^2 + η / a^2)
-    up = min(_uplus(Δθ, disc, η / a^2), one(T))
-    um = Δθ - disc
-    m = up / um
-    k = m
-
-    #isvortical = η < 0.
-    argo = zero(T)
-    #k = 0
-    cosθo = cos(θo)
-    if isvortical
-        argo = clamp((cosθo^2 - um) / (up - um), zero(T), one(T))
-        k = 1 - m
-        tempfac = √abs(um / a^2)
-        Go = tempfac * JacobiElliptic.E(asin(√argo), k)
-        Ghat = 2tempfac * JacobiElliptic.E(k)
-
-    else
-        argo = clamp(cosθo / √(up), -one(T), one(T))
-        #k = abs(m)
-        tempfac = -2 * up * inv(√abs(um * a^2))
-        Go =
-            tempfac * (JacobiElliptic.E(asin(argo), k) - JacobiElliptic.F(asin(argo), k)) /
-            (2k)
-        Ghat = tempfac * (JacobiElliptic.E(k) - JacobiElliptic.K(k)) / k
-    end
-
-    return Go, Ghat
-end
+# (Go, Ĝ) of Gθ, Gϕ, Gt from (θo, η, λ) alone (they do not depend on the sign of β)
+@inline _absGθo_Gθhat(met::Kerr, θo, η, λ) = (tm = θ_motion(met, θo, η, λ, zero(θo), zero(θo)); (tm.τo, tm.τhat))
+@inline _absGϕo_Gϕhat(met::Kerr, θo, η, λ) = (tm = θ_motion(met, θo, η, λ, zero(θo), zero(θo)); (tm.Go_ϕ, tm.Ghat_ϕ))
+@inline _absGto_Gthat(met::Kerr, θo, η, λ) = (tm = θ_motion(met, θo, η, λ, zero(θo), zero(θo)); (tm.Go_t, tm.Ghat_t))

@@ -83,9 +83,7 @@ function SlowLightIntensityPixel(met::Kerr{T}, α, β, θo) where {T}
     τ_total = total_mino_time(met, roots)
     Iϕ_inf_temp = Krang.Iϕ_inf(met, roots, tempλ)
     It_inf_temp = Krang.It_inf(met, roots, tempλ)
-    Gθ_Gθhat_temp = Krang._absGθo_Gθhat(met, θo, tempη, tempλ)
-    Gϕ_Gϕhat_temp = Krang._absGϕo_Gϕhat(met, θo, tempη, tempλ)
-    Gt_Gthat_temp = Krang._absGto_Gthat(met, θo, tempη, tempλ)
+    tm = θ_motion(met, θo, tempη, tempλ, α, β)
 
     SlowLightIntensityPixel(
         met,
@@ -99,9 +97,9 @@ function SlowLightIntensityPixel(met::Kerr{T}, α, β, θo) where {T}
         I2,
         Ip,
         Im,
-        Gθ_Gθhat_temp,
-        Gϕ_Gϕhat_temp,
-        Gt_Gthat_temp,
+        (tm.τo, tm.τhat),
+        (tm.Go_ϕ, tm.Ghat_ϕ),
+        (tm.Go_t, tm.Ghat_t),
         θo,
         tempη,
         tempλ,
@@ -243,3 +241,6 @@ end
 function absGto_Gthat(pix::SlowLightIntensityPixel)
     return pix.absGto_Gthat
 end
+
+@inline θ_motion(pix::SlowLightIntensityPixel) = _θ_motion(pix.metric, pix.θo, pix.η, pix.λ, pix.screen_coordinate...,
+    (pix.absGθo_Gθhat, pix.absGϕo_Gϕhat, pix.absGto_Gthat))

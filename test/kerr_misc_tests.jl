@@ -331,13 +331,17 @@
     @testset "θ-potential up = Δθ+√(Δθ²+η/a²): F32 catastrophic cancellation (Δθ<0)" begin
         # Near-equatorial geodesic at low spin: |Δθ| ≫ √(η/a²), so the upper root up = Δθ + disc
         # catastrophically cancels. In F32 up rounds to exactly 0 ⇒ k = up/um = 0, tempfac ∝ up = 0,
-        # so _absGto_Gthat does 0/0 = NaN and the Gϕ/Gθ constants collapse to wrong values. The
-        # conjugate up = (η/a²)/(disc − Δθ) — a sum of positives for Δθ<0 — is exact and cancel-free.
-        # _uplus: Δθ≥0 → direct sum (exact, the common case); Δθ<0 → conjugate.
-        @test Krang._uplus(2.0, 4.0, 12.0) == 6.0
-        let Δθ = -1.0f6, ηa2 = 7.0f0, disc = sqrt(Δθ^2 + ηa2)   # F32 disc loses ηa2 ⇒ Δθ+disc cancels
-            @test Krang._uplus(Δθ, disc, ηa2) ≈ sqrt(1.0e12 + 7.0) - 1.0e6 rtol = 1e-2  # F64 direct-form oracle
-        end
+        # so the Gt constants are 0/0 = NaN and the Gϕ/Gθ constants collapse to wrong values.
+        # _θ_roots takes the non-cancelling root directly and the other from u₊u₋ = −η/a².
+        # (a² = 1, η = 7, λ² = 2e6 − 6 ⇒ Δθ = −1e6; u₊ = √(1e12 + 7) − 1e6, u₋ = −√(1e12 + 7) − 1e6)
+        r = Krang._θ_roots(1.0f0, 7.0f0, sqrt(2.0f6 - 6))
+        @test [r.up, r.um_a2, r.one_m_up] ≈ [3.4999999999938749e-6, -2.0000000000035e6, 0.9999965000000000] rtol = 1e-5
+        # λ = 0 (pole passage): 1 − u₊ = 0 and u₋ = −η/a², also for vortical η < 0
+        r = Krang._θ_roots(0.81f0, -0.2f0, 0.0f0)
+        @test r.one_m_up == 0 && r.up ≈ 1 && r.um_a2 ≈ 0.2f0
+        # spin 0: u₊ = η/(η + λ²), a²u₋ = −(η + λ²), finite (η/a² → ∞ in the unscaled roots)
+        r = Krang._θ_roots(0.0, 3.0, 2.0)
+        @test [r.up, r.um_a2, r.one_m_up] ≈ [3 / 7, -7.0, 4 / 7] rtol = 1e-14
         # End-to-end on a real pixel (spin 0.01, edge-on-ish): the F32 SlowLightIntensityPixel
         # θ-constants must match F64 (RED before fix: up=0 ⇒ Gϕ/Gθ wrong, Gt NaN).
         a = 0.01f0; α = -15.0f0; β = 3.5106387f0; θo = Float32(deg2rad(100))
@@ -349,6 +353,12 @@
         @test p32.absGθo_Gθhat[2] ≈ p64.absGθo_Gθhat[2] rtol = 1e-2
         # Gt-hat must be finite (RED: NaN from 0/0). Its value-correctness is the Carlson-R_D cycle.
         @test all(isfinite, p32.absGto_Gthat)
+    end
+    @testset "θ constants at spin 0 (Schwarzschild: cosθ = cosθ₊·sin(√(η+λ²)·τ + w₀))" begin
+        # α = 0, β = 50, θo = π/3: λ = 0, η = 2500, w₀ = π/6; NaN here (η/a² = ∞) used to hang the Carlson loops
+        p = Krang.SlowLightIntensityPixel(Kerr(0.0), 0.0, 50.0, π / 3)
+        @test collect(p.absGθo_Gθhat) ≈ [π / 300, π / 50] rtol = 1e-14
+        @test collect(p.absGto_Gthat) ≈ [(π / 12 - sin(π / 3) / 4) / 50, π / 100] rtol = 1e-12
     end
     @testset "Radial inversion _rs_case3: F32 large-r cn accuracy (Carlson _am near-unity branch)" begin
         # At large emission radius (small Mino time) the case-3 inversion rs = num/den evaluates

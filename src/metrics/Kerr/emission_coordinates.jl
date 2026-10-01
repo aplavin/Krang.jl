@@ -18,6 +18,7 @@ function emission_coordinates!(
     end
 end
 
+
 """
 Emission radius for point originating at inclination θs whose nth order image appears at the screen coordinate (`α`, `β`). 
 Returns 0 if the emission coordinates do not exist for that screen coordinate.
@@ -30,25 +31,10 @@ Returns 0 if the emission coordinates do not exist for that screen coordinate.
 - `n` : Image index
 """
 @inline function emission_radius(pix::Krang.AbstractPixel, θs::T, isindir, n) where {T}
-    α, β = screen_coordinate(pix)
-    θo = inclination(pix)
-    met = @inline metric(pix)
-    isincone = θo ≤ θs ≤ (π - θo) || (π - θo) ≤ θs ≤ θo
-    err_return = (zero(T), true, true, 0, false)
-    if !isincone
-        αmin = @inline αboundary(met, θs)
-        βbound = (abs(α) >= (αmin + eps(T)) ? @inline(βboundary(met, α, θo, θs)) : zero(T))
-        ((abs(β) + eps(T)) < βbound) && return err_return
-    end
-
-    τ, _, _, _, _, issuccess = Gθ(pix, θs, isindir, n)
-    issuccess || return err_return
-
-    # νθ is θ̇s increasing or decreasing?
-    νθ = isincone ? (θo > θs) ⊻ (n % 2 == 1) : !isindir
-
-    ans, νr, numreals, issuccess = @inline emission_radius(pix, τ)
-    return ans, νr, νθ, numreals, issuccess
+    c = _θ_crossing(θ_motion(pix), θs, isindir, n, Val(1))
+    c.ok || return (zero(T), true, true, 0, false)
+    ans, νr, numreals, issuccess = @inline emission_radius(pix, c.G[1])
+    return ans, νr, c.νθ, numreals, issuccess
 end
 
 """
@@ -95,18 +81,25 @@ end
 
 """
 Emission inclination for point at Mino time τ whose image appears at screen coordinate (`α`, `β`).
+Returns `(θs, τs, τo, τhat, n, isindir)`: `τs` the principal Gθ at θs, `τo`/`τhat` the observer's Gθ and its
+half-orbit, and the image labels for which `Gθ(pix, θs, isindir, n)` is τ.
 
 # Arguments
 
 - `pix` : Pixel information
 - `τ` : Mino Time
 """
-@inline function emission_inclination(pix::AbstractPixel, τ)
-    met = metric(pix)
-    θo = inclination(pix)
-    _, β = pix.screen_coordinate
-
-    return _θs(met, _signβ(β), θo, η(pix), λ(pix), τ)
+@inline function emission_inclination(pix::AbstractPixel, τ::T) where {T}
+    tm = θ_motion(pix)
+    sn, cn, dn = _jacobi_sncndn(_θ_w(tm, τ), tm.k)
+    cosθs = clamp(_θ_cos(tm, sn, dn), -one(T), one(T))
+    # turning points passed: one per w-interval [lK, (l+1)K] (vortical) or [(2l−1)K, (2l+1)K] (ordinary)
+    x = (tm.τo + tm.σ * τ) / tm.τhat
+    m = unsafe_trunc(Int, abs(tm.isvortical ? floor(2x) : round(x)))
+    m0 = iszero(m) ? 0 : _θ_m0(tm, cosθs)
+    isindir = _θ_isindir(tm, cosθs, m, m0)
+    w, _, _ = _θ_principal(tm.P, tm.isvortical ? abs(sn) : sn, cn * cn, dn * dn, Val(1))
+    return acos(cosθs), tm.tempfac * w, tm.τo, tm.τhat, m - isindir, isindir
 end
 
 """
@@ -120,29 +113,22 @@ Emission azimuth for point at Mino time τ whose image appears at screen coordin
 - `τ` : Mino Time
 - `νr` : Sign of radial velocity direction at emission. This is always positive for case 3 and case 4 geodesics.
 """
-@inline function emission_azimuth(
-    pix::AbstractPixel,
-    θs,
-    rs,
-    τ::T,
-    νr,
-    isindir,
-    n,
-) where {T}
-    met = metric(pix)
-    θo = inclination(pix)
+@inline function emission_azimuth(pix::AbstractPixel, θs, rs, τ, νr, isindir, n)
+    tm = θ_motion(pix)
+    c = _θ_crossing(tm, θs, isindir, n, Val(2))
+    return Iϕ(pix, rs, τ, νr) + _λGϕ(tm, λ(pix), c.G[2], c.j, τ)
+end
 
-    α, β = pix.screen_coordinate
-    λtemp = λ(pix)
-    Iϕ = Krang.Iϕ(pix, rs, τ, νr)
-    (isnan(Iϕ) || !isfinite(Iϕ)) && return Iϕ
-    _is_onaxis(θo) && return Iϕ + _onaxis_λGϕ_limit(α, β, cos(θo), n)
-    _is_pole_grazing(met, η(pix), λtemp) && return Iϕ + _pole_λGϕ_limit(T, n, isindir)
-
-    Gϕtemp, _, _, _ = @inline Gϕ(pix, θs, isindir, n)
-    (isnan(Gϕtemp) || !isfinite(Gϕtemp)) && return Iϕ
-
-    return (Iϕ + λtemp * Gϕtemp)
+# Radial parts (It, Iϕ) of the emission time and azimuth at (rs, τ).
+@inline function _radial_tϕ(pix::AbstractPixel, rs, τ, νr)
+    a = metric(pix).spin
+    half_aλ = a * λ(pix) / 2
+    I0, I1, I2, Ip, Im = @inline radial_integrals(pix, rs, τ, νr)
+    rp = 1 + √(1 - a^2)
+    rm = 1 - √(1 - a^2)
+    It = 4 / (rp - rm) * (rp * (rp - half_aλ) * Ip - rm * (rm - half_aλ) * Im) + 4 * I0 + 2 * I1 + I2
+    Iϕ = 2a / (rp - rm) * ((rp - half_aλ) * Ip - (rm - half_aλ) * Im)
+    return It, Iϕ
 end
 
 """
@@ -156,39 +142,17 @@ coordinate (`α`, `β`) for an observer located at inclination θo.
 - `isindir` : Whether emission to observer is direct or indirect
 - `n` : Image index
 """
-@inline function emission_coordinates_fast_light(
-    pix::AbstractPixel,
-    θs::T,
-    isindir,
-    n,
-) where {T}
+@inline function emission_coordinates_fast_light(pix::AbstractPixel, θs::T, isindir, n) where {T}
     # NB: I do not return θs since it is already known, and returning it might encourage bad coding errors
-    α, β = screen_coordinate(pix)
-    θo = inclination(pix)
-    met = metric(pix)
-    isincone = θo ≤ θs ≤ (π - θo) || (π - θo) ≤ θs ≤ θo
     err_return = (zero(T), zero(T), false, false, false)
-    if !isincone
-        αmin = αboundary(met, θs)
-        βbound = (abs(α) >= (αmin + eps(T)) ? βboundary(met, α, θo, θs) : zero(T))
-        ((abs(β) + eps(T)) < βbound) && return err_return
-    end
-
-    τ, _, _, _, _, issuccess = @inline Gθ(pix, θs, isindir, n)
-    issuccess || return err_return
-
-    # is θ̇s increasing or decreasing?
-    νθ = isincone ? (θo > θs) ⊻ (n % 2 == 1) : !isindir
-    if isincone
-        νθ = (θo > θs) ⊻ (n % 2 == 1)
-    end
-
+    tm = θ_motion(pix)
+    c = _θ_crossing(tm, θs, isindir, n, Val(2))
+    c.ok || return err_return
+    τ = c.G[1]
     rs, νr, _, issuccess = emission_radius(pix, τ)
     issuccess || return err_return
-
-    ϕs = @inline emission_azimuth(pix, θs, rs, τ, νr, isindir, n)
-
-    return rs, ϕs, νr, νθ, issuccess
+    _, Iϕ = _radial_tϕ(pix, rs, τ, νr)
+    return rs, Iϕ + _λGϕ(tm, λ(pix), c.G[2], c.j, τ), νr, c.νθ, true
 end
 
 """
@@ -200,45 +164,14 @@ Ray trace a point that appears at the screen coordinate (`α`, `β`) for an obse
 - `τ` : Mino Time
 """
 @inline function emission_coordinates_fast_light(pix::AbstractPixel, τ::T) where {T}
-    α, β = @inline screen_coordinate(pix)
-    met = metric(pix)
-    θo = inclination(pix)
-
-    θs, τs, _, _, n, isindir = @inline emission_inclination(pix, τ)
-    νθ = τs > 0
-
     err_return = (zero(T), zero(T), zero(T), true, true, false)
-    if cos(θs) > abs(cos(θo))
-        αmin = @inline αboundary(met, θs)
-        βbound = (abs(α) >= (αmin + eps(T)) ? @inline(βboundary(met, α, θo, θs)) : zero(T))
-
-        if (abs(β) + eps(T)) < βbound
-            return err_return
-        end
-    end
-
-    a = met.spin
-
-    λtemp = λ(pix)
     rs, νr, _, issuccess = @inline emission_radius(pix, τ)
     issuccess || return err_return
-    _, _, _, Ip, Im = @inline radial_integrals(pix, rs, τ, νr)
-
-    rp = one(T) + √(one(T) - a^2)
-    rm = one(T) - √(one(T) - a^2)
-
-    Iϕ = 2a / (rp - rm) * ((rp - a * λtemp / 2) * Ip - (rm - a * λtemp / 2) * Im)
-
-    Gϕtemp, _, _, _, _ = @inline Gϕ(pix, θs, isindir, n)
-
-    emission_azimuth = Iϕ + (_is_onaxis(θo) ? _onaxis_λGϕ_limit(α, β, cos(θo), n) :
-                             _is_pole_grazing(met, η(pix), λtemp) ? _pole_λGϕ_limit(T, n, isindir) :
-                             λtemp * Gϕtemp)
-
-    νθ = abs(cos(θs)) < abs(cos(θo)) ? (n % 2 == 1) ⊻ (θo > θs) : !isindir ⊻ (θs > T(π / 2))
-    return rs, θs, emission_azimuth, νr, νθ, issuccess
+    tm = θ_motion(pix)
+    cosθs, νθ, Gϕ, _, j = _θ_at(tm, τ, Val(2))
+    _, Iϕ = _radial_tϕ(pix, rs, τ, νr)
+    return rs, acos(clamp(cosθs, -one(T), one(T))), Iϕ + _λGϕ(tm, λ(pix), Gϕ, j, τ), νr, νθ, true
 end
-
 
 """
 Emission radius and azimuthal angle for point originating at inclination θs whose nth order image appears at the screen
@@ -252,63 +185,16 @@ coordinate (`α`, `β`) for an observer located at inclination θo.
 - `n` : Image index
 """
 @inline function emission_coordinates(pix::AbstractPixel, θs::T, isindir, n) where {T}
-    α, β = pix.screen_coordinate
-    met = metric(pix)
-    θo = inclination(pix)
-    cosθs = cos(θs)
-    cosθo = cos(θo)
     err_return = (zero(T), zero(T), zero(T), false, false, false)
-    if cos(θs) > abs(cosθo)
-        αmin = @inline αboundary(met, θs)
-        βbound = (abs(α) >= (αmin + eps(T)) ? @inline(βboundary(met, α, θo, θs)) : zero(T))
-
-        if (abs(β) + eps(T)) < βbound
-            return err_return
-        end
-    end
-
-    τ, _, _, _, _, issuccess = @inline Gθ(pix, θs, isindir, n)
-    issuccess || return err_return
-
+    tm = θ_motion(pix)
+    c = _θ_crossing(tm, θs, isindir, n, Val(3))
+    c.ok || return err_return
+    τ = c.G[1]
     rs, νr, _, issuccess = @inline emission_radius(pix, τ)
     issuccess || return err_return
-
-    a = met.spin
-
-    λtemp = λ(pix)
-
-    νθ = abs(cosθs) < abs(cosθo) ? (n % 2 == 1) ⊻ (θo > θs) : !isindir ⊻ (θs > T(π / 2))
-    if (abs(cosθs) < abs(cosθo))
-        isindir = ((_signβ(β) > 0) ⊻ (θo > T(π / 2)))
-    end
-    if isnan(τ)
-        return err_return
-    end
-
-    I0, I1, I2, Ip, Im = @inline radial_integrals(pix, rs, τ, νr)
-
-    rp = one(T) + √(one(T) - a^2)
-    rm = one(T) - √(one(T) - a^2)
-
-    It =
-        4 / (rp - rm) * (rp * (rp - a * λtemp / 2) * Ip - rm * (rm - a * λtemp / 2) * Im) +
-        4 * I0 +
-        2 * I1 +
-        I2
-    Iϕ = 2a / (rp - rm) * ((rp - a * λtemp / 2) * Ip - (rm - a * λtemp / 2) * Im)
-
-    Gϕtemp, _, _, _, _ = @inline Gϕ(pix, θs, isindir, n)
-    Gttemp, _, _, _, _ = @inline Gt(pix, θs, isindir, n)
-
-    emission_azimuth = Iϕ + (_is_onaxis(θo) ? _onaxis_λGϕ_limit(α, β, cos(θo), n) :
-                             _is_pole_grazing(met, η(pix), λtemp) ? _pole_λGϕ_limit(T, n, isindir) :
-                             λtemp * Gϕtemp)
-    emission_time_regularized = (zero(T) + It + a^2 * Gttemp)
-
-    # is θ̇s increasing or decreasing?
-    νθ = abs(cos(θs)) < abs(cos(θo)) ? (n % 2 == 1) ⊻ (θo > θs) : !isindir ⊻ (θs > T(π / 2))
-
-    return emission_time_regularized, rs, emission_azimuth, νr, νθ, issuccess
+    It, Iϕ = _radial_tϕ(pix, rs, τ, νr)
+    a = metric(pix).spin
+    return It + a^2 * c.G[3], rs, Iϕ + _λGϕ(tm, λ(pix), c.G[2], c.j, τ), νr, c.νθ, true
 end
 
 """
@@ -320,114 +206,18 @@ Ray trace a point that appears at the screen coordinate (`α`, `β`) for an obse
 - `τ` : Mino Time
 """
 @inline function emission_coordinates(pix::AbstractPixel, τ::T) where {T}
-    α, β = screen_coordinate(pix)
-    met = metric(pix)
-    θo = inclination(pix)
-
-    θs, _, _, _, n, isindir = @inline emission_inclination(pix, τ)
     err_return = (zero(T), zero(T), zero(T), zero(T), true, true, false)
-    if cos(θs) > abs(cos(θo))
-        αmin = @inline αboundary(met, θs)
-        βbound = (abs(α) >= (αmin + eps(T)) ? @inline(βboundary(met, α, θo, θs)) : zero(T))
-
-        if (abs(β) + eps(T)) < βbound
-            return err_return
-        end
-    end
-
-    a = met.spin
-
-    λtemp = λ(pix)
     rs, νr, _, issuccess = @inline emission_radius(pix, τ)
     issuccess || return err_return
-    I0, I1, I2, Ip, Im = @inline radial_integrals(pix, rs, τ, νr)
-
-    rp = one(T) + √(one(T) - a^2)
-    rm = one(T) - √(one(T) - a^2)
-
-    It =
-        4 / (rp - rm) * (rp * (rp - a * λtemp / 2) * Ip - rm * (rm - a * λtemp / 2) * Im) +
-        4 * I0 +
-        2 * I1 +
-        I2
-    Iϕ = 2a / (rp - rm) * ((rp - a * λtemp / 2) * Ip - (rm - a * λtemp / 2) * Im)
-
-    Gϕtemp, _, _, _, _ = @inline Gϕ(pix, θs, isindir, n)
-    Gttemp, _, _, _, _ = @inline Gt(pix, θs, isindir, n)
-
-    emission_azimuth = Iϕ + (_is_onaxis(θo) ? _onaxis_λGϕ_limit(α, β, cos(θo), n) :
-                             _is_pole_grazing(met, η(pix), λtemp) ? _pole_λGϕ_limit(T, n, isindir) :
-                             λtemp * Gϕtemp)
-    emission_time_regularized = (It + a^2 * Gttemp)
-
-    νθ = abs(cos(θs)) < abs(cos(θo)) ? (n % 2 == 1) ⊻ (θo > θs) : !isindir ⊻ (θs > T(π / 2))
-    return emission_time_regularized, rs, θs, emission_azimuth, νr, νθ, issuccess
+    tm = θ_motion(pix)
+    cosθs, νθ, Gϕ, Gt, j = _θ_at(tm, τ, Val(3))
+    It, Iϕ = _radial_tϕ(pix, rs, τ, νr)
+    a = metric(pix).spin
+    return It + a^2 * Gt, rs, acos(clamp(cosθs, -one(T), one(T))), Iϕ + _λGϕ(tm, λ(pix), Gϕ, j, τ), νr, νθ, true
 end
 
-function θs(metric::Kerr{T}, α, β, θo, τ) where {T}
-    return _θs(metric, _signβ(β), θo, η(metric, α, β, θo), λ(metric, α, θo), τ)
-end
-
-@inline function _θs(metric::Kerr{T}, signβ, θo, η, λ, τ) where {T}
-    a = metric.spin
-    Ghat_2, isvortical = zero(T), η < zero(T)
-
-    Δθ = (1 - (η + λ^2) / a^2) / 2
-    dsc = √(Δθ^2 + η / a^2)
-    # stable upper root (avoids the Δθ<0 catastrophic cancellation) + clamp at the pole, matching the
-    # other θ-integral sites; the bare `Δθ + dsc` here previously lacked both.
-    up = min(_uplus(Δθ, dsc, η / a^2), one(T))
-    um = Δθ - dsc
-    m = up / um
-    k = m
-
-    #isvortical = η < 0.
-    ans, k, argo, τs, τo, τhat = zero(T), zero(T), zero(T), zero(T), zero(T), zero(T)
-    tempfac = one(T) / √abs(um * a^2)
-    if isvortical
-        argo = clamp((cos(θo)^2 - um) / (up - um), zero(T), one(T))
-        k = one(T) - m
-        tempfac = inv(√abs(um * a^2))
-        τo = tempfac * JacobiElliptic.F(asin(√argo), k)
-        Ghat_2 = tempfac * JacobiElliptic.K(k)
-        τhat = 2Ghat_2
-        Δτtemp = (τ % τhat + (θo > T(π / 2) ? -one(T) : one(T)) * signβ * τo)
-        n = unsafe_trunc(Int, τ / τhat)
-        absτs = abs(argmin(abs, (τhat - Δτtemp, Δτtemp)))
-        τs = (θo > T(π / 2) ? -one(T) : one(T)) * absτs
-
-        argr = (JacobiElliptic.sn(absτs / tempfac, k))^2
-        ans = acos((θo > T(π / 2) ? -one(T) : one(T)) * √((up - um) * argr + um))
-        sign = ans > T(π / 2) ? -one(T) : one(T)
-        τo = sign * τo
-    else
-        argo = clamp(cos(θo) / √(up), -one(T), one(T))
-        k = m
-        tempfac = inv(√abs(um * a^2))
-        τo = tempfac * JacobiElliptic.F(asin(argo), k)
-        Ghat_2 = tempfac * JacobiElliptic.K(k)
-        τhat = Ghat_2 + Ghat_2
-        Δτtemp = (τ % τhat + signβ * τo)
-        n = unsafe_trunc(Int, τ / τhat)
-        sign = (n % 2 == 1) ? -one(T) : one(T)
-        τs = argmin(abs, (sign * signβ * (τhat - Δτtemp), sign * signβ * Δτtemp))
-        newargs = JacobiElliptic.sn(τs / tempfac, k)
-        ans = acos(√up * newargs)
-    end
-
-    # TODO: Come up with a more elloquent solution for this
-    isincone = abs(cos(ans)) < abs(cos(θo))
-    if isincone
-        νθ = (n % 2 == 1) ⊻ (θo > ans)
-        τ1 = (n + 1) * τhat - signβ * τo + (νθ ? 1 : -1) * τs
-        isindir = isapprox(τ1, τ, rtol = sqrt(eps(T)))
-    elseif ans < T(π / 2)
-        τ1 = (n + 1) * τhat - signβ * τo - τs
-        isindir = isapprox(τ1, τ, rtol = sqrt(eps(T)))
-    else
-        τ1 = (n + 1) * τhat - signβ * τo + τs
-        isindir = isapprox(τ1, τ, rtol = sqrt(eps(T)))
-    end
-
-    return ans, τs, τo, τhat, n, isindir
+function θs(metric::Kerr, α, β, θo, τ)
+    tm = θ_motion(metric, θo, η(metric, α, β, θo), λ(metric, α, θo), α, β)
+    sn, _, dn = _jacobi_sncndn(_θ_w(tm, τ), tm.k)
+    return acos(clamp(_θ_cos(tm, sn, dn), -one(sn), one(sn)))
 end

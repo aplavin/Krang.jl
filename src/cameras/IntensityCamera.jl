@@ -47,8 +47,8 @@ function IntensityPixel(met::Kerr{T}, α, β, θo) where {T}
     roots = Krang.get_radial_roots(met, α, β, θo)
     I0_inf = Krang.Ir_inf(met, roots)
     τ_total = total_mino_time(met, roots)
-    Gθo_Gθhat = Krang._absGθo_Gθhat(met, θo, tempη, tempλ)
-    IntensityPixel(met, (α, β), roots, I0_inf, τ_total, Gθo_Gθhat, θo, tempη, tempλ)
+    tm = θ_motion(met, θo, tempη, tempλ, α, β)
+    IntensityPixel(met, (α, β), roots, I0_inf, τ_total, (tm.τo, tm.τhat), θo, tempη, tempλ)
 end
 
 """
