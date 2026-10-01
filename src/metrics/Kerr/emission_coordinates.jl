@@ -106,7 +106,7 @@ Emission inclination for point at Mino time τ whose image appears at screen coo
     θo = inclination(pix)
     _, β = pix.screen_coordinate
 
-    return _θs(met, sign(β), θo, η(pix), λ(pix), τ)
+    return _θs(met, _signβ(β), θo, η(pix), λ(pix), τ)
 end
 
 """
@@ -279,7 +279,7 @@ coordinate (`α`, `β`) for an observer located at inclination θo.
 
     νθ = abs(cosθs) < abs(cosθo) ? (n % 2 == 1) ⊻ (θo > θs) : !isindir ⊻ (θs > T(π / 2))
     if (abs(cosθs) < abs(cosθo))
-        isindir = ((sign(β) > 0) ⊻ (θo > T(π / 2)))
+        isindir = ((_signβ(β) > 0) ⊻ (θo > T(π / 2)))
     end
     if isnan(τ)
         return err_return
@@ -365,7 +365,7 @@ Ray trace a point that appears at the screen coordinate (`α`, `β`) for an obse
 end
 
 function θs(metric::Kerr{T}, α, β, θo, τ) where {T}
-    return _θs(metric, sign(β), θo, η(metric, α, β, θo), λ(metric, α, θo), τ)
+    return _θs(metric, _signβ(β), θo, η(metric, α, β, θo), λ(metric, α, θo), τ)
 end
 
 @inline function _θs(metric::Kerr{T}, signβ, θo, η, λ, τ) where {T}

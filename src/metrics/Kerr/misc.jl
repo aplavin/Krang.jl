@@ -24,6 +24,13 @@ function _isreal2(num)
 end
 
 """
+Sign of the screen coordinate β with β = 0 → +1.
+β = 0 puts the observer at a θ turning point, where the β → 0± limits coincide;
+`sign(0) = 0` would instead drop the observer-side θ antiderivative.
+"""
+@inline _signβ(β) = β < zero(β) ? -one(β) : one(β)
+
+"""
 Regularized elliptic integral of the third kind
     
 # Arguments
@@ -1899,7 +1906,7 @@ See [`θ_potential(x)`](@ref) for an implementation of \$\\Theta(\theta)\$.
     _, β = screen_coordinate(pix)
     met = metric(pix)
     θo = inclination(pix)
-    signβ = sign(β)
+    signβ = _signβ(β)
     ηtemp = η(pix)
     λtemp = λ(pix)
 
@@ -1963,7 +1970,7 @@ function Gs(pix::AbstractPixel, τ::T) where {T}
     met = metric(pix)
     ηtemp = η(met, α, β, θo)
     λtemp = λ(met, α, θo)
-    signβ = sign(β)
+    signβ = _signβ(β)
 
     τ == T(NaN) && return T(NaN)
     a = met.spin
@@ -2008,7 +2015,7 @@ end
     met = metric(pix)
     θo = inclination(pix)
 
-    signβ = sign(β)
+    signβ = _signβ(β)
     ηtemp = η(met, α, β, θo)
     λtemp = λ(met, α, θo)
 
@@ -2070,7 +2077,7 @@ end
     α, β = screen_coordinate(pix)
     met = metric(pix)
     θo = inclination(pix)
-    signβ = sign(β)
+    signβ = _signβ(β)
 
     ηtemp = η(met, α, β, θo)
     λtemp = λ(met, α, θo)

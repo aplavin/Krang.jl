@@ -296,6 +296,25 @@
         @test isapprox(coords(pix(5.0, 2.0, 180.0), 0.45)[4], coords(pix(5.0, 2.0, 180.0 - 1e-4), 0.45)[4]; atol = 2e-3)
     end
 
+    @testset "β=0 pixel equals its β→0± limit" begin
+        # β=0: the observer sits at a θ turning point, both one-sided limits coincide
+        coords(p, f) = Krang.emission_coordinates(p, f * p.total_mino_time)
+        for (a, θod, α) in ((0.7, 20.0, 3.0), (0.7, 120.0, -4.0), (0.95, 60.0, 0.3), (-0.6, 160.0, 6.0), (0.5, 0.0, 3.0))
+            pix(β) = Krang.SlowLightIntensityPixel(Kerr(a), α, β, deg2rad(θod))
+            for f in (0.1, 0.45, 0.8)
+                c0, cp, cm = coords(pix(0.0), f), coords(pix(1e-10), f), coords(pix(-1e-10), f)
+                @test c0[7] && cp[7]
+                @test collect(c0[1:4]) ≈ collect(cp[1:4]) rtol = 1e-7
+                @test collect(c0[1:4]) ≈ collect(cm[1:4]) rtol = 1e-7
+            end
+            for θs in (π / 2, 1.2), n in 0:1, isindir in (true, false)
+                e0, ep = Krang.emission_coordinates(pix(0.0), θs, isindir, n), Krang.emission_coordinates(pix(1e-10), θs, isindir, n)
+                @test e0[6] == ep[6]
+                e0[6] && @test collect(e0[1:3]) ≈ collect(ep[1:3]) rtol = 1e-7
+            end
+        end
+    end
+
     @testset "α≈0 pixel (off-axis observer): pole-crossing azimuth" begin
         # λ = -α·sinθo → 0 geodesics cross the spin axis; φ must jump by π per crossing.
         # Degenerate at λ=0 (λ·Gϕ = 0·∞) and, pre-fix, numerically lost well before that
