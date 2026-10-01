@@ -2024,6 +2024,13 @@ end
         tm.σ * (muladd(j, tm.Ghat_t, s * Pt) - tm.Go_t))
 end
 
+# (Gϕ, Gt, j) at Mino time τ from the Jacobi state (sn, cn, dn) of w(τ) (fresh, or iterated by addition formulas)
+@inline function _θ_G_τ(tm::ThetaMotion{T}, τ::T, sn::T, cn::T, dn::T, sv::Val) where {T}
+    j = round((tm.τo + tm.σ * τ) / tm.τhat)
+    _, Gϕ, Gt = _θ_G(tm, j, iszero(rem(j, 2)) ? one(T) : -one(T), sn, cn * cn, dn * dn, sv)
+    Gϕ, Gt, j
+end
+
 """
     _θ_at(tm, τ, Val(N)) -> (cosθ, νθ, Gϕ, Gt, j)
 
@@ -2032,8 +2039,7 @@ end
 """
 @inline function _θ_at(tm::ThetaMotion{T}, τ::T, sv::Val) where {T}
     sn, cn, dn = _jacobi_sncndn(_θ_w(tm, τ), tm.k)
-    j = round((tm.τo + tm.σ * τ) / tm.τhat)
-    _, Gϕ, Gt = _θ_G(tm, j, iszero(rem(j, 2)) ? one(T) : -one(T), sn, cn * cn, dn * dn, sv)
+    Gϕ, Gt, j = _θ_G_τ(tm, τ, sn, cn, dn, sv)
     _θ_cos(tm, sn, dn), _θ_νθ(tm, sn, cn), Gϕ, Gt, j
 end
 
