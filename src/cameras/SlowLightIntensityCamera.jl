@@ -77,7 +77,7 @@ Finally, it initializes a `SlowLightIntensityPixel` object with the calculated v
 function SlowLightIntensityPixel(met::Kerr{T}, α, β, θo) where {T}
     tempη = Krang.η(met, α, β, θo)
     tempλ = Krang.λ(met, α, θo)
-    roots = Krang.get_radial_roots(met, tempη, tempλ)
+    roots = Krang.get_radial_roots(met, α, β, θo)
     I1, I2, Ip, Im = radial_inf_integrals(met, roots)
     I0_inf = Krang.Ir_inf(met, roots)
     τ_total = total_mino_time(met, roots)

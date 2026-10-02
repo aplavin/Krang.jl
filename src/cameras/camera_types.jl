@@ -127,7 +127,7 @@ Calculate the radial roots for a given pixel.
 - The radial roots of the pixel.
 """
 function roots(pix::AbstractPixel)
-    return get_radial_roots(metric(pix), η(pix), λ(pix))
+    return get_radial_roots(metric(pix), screen_coordinate(pix)..., inclination(pix))
 end
 
 """

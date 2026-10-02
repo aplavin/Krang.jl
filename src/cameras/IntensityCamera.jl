@@ -44,7 +44,7 @@ Finally, it initializes an `IntensityPixel` object with the calculated values an
 function IntensityPixel(met::Kerr{T}, α, β, θo) where {T}
     tempη = Krang.η(met, α, β, θo)
     tempλ = Krang.λ(met, α, θo)
-    roots = Krang.get_radial_roots(met, tempη, tempλ)
+    roots = Krang.get_radial_roots(met, α, β, θo)
     I0_inf = Krang.Ir_inf(met, roots)
     τ_total = total_mino_time(met, roots)
     Gθo_Gθhat = Krang._absGθo_Gθhat(met, θo, tempη, tempλ)

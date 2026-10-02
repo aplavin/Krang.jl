@@ -360,13 +360,12 @@ end
 end
 @inline _argmax_real(x1, x2, x3) = real(x1) >= real(x2) ? (real(x1) >= real(x3) ? x1 : x3) : (real(x2) >= real(x3) ? x2 : x3)
 
-# Largest root ξ₀ ≥ 0 of the Ferrari resolvent f(ξ) = 8ξ³ + 8Aξ² + (2A² − 8C)ξ − B² (f(0) = −B²), given the
-# cubic-formula value ξc. Near a double root at ξ = 0 (R(r) ≈ (r² + A/2)², e.g. the principal null direction at a
-# pole-on screen centre) the cubic formula resolves ξ₀ only to ~√eps·A and B/√ξ₀ becomes 0/0. There the small-ξ
-# quadratic 8Aξ² + (2A² − 8C)ξ − B² = 0 is well conditioned; two Newton steps on the full cubic polish it.
-@inline function _resolvent_root(A::T, B::T, C::T, ξc::Complex{T}) where {T}
+# Largest root ξ₀ ≥ 0 of the Ferrari resolvent f(ξ) = 8ξ³ + 8Aξ² + Dξ − B², D = 2A² − 8C (f(0) = −B²), given the
+# cubic-formula value ξc. Near a double root at ξ = 0 (R(r) ≈ (r² + A/2)², the principal null direction) the cubic
+# formula resolves ξ₀ only to ~√eps·A and B/√ξ₀ becomes 0/0. There the small-ξ quadratic 8Aξ² + Dξ − B² = 0 is well
+# conditioned; two Newton steps on the full cubic polish it.
+@inline function _resolvent_root(A::T, B::T, D::T, ξc::Complex{T}) where {T}
     (A > zero(T) && real(ξc) < eps(T)^(one(T) / 4) * A) || return ξc
-    D = 2A^2 - 8C
     s = √(D^2 + 32A * B^2)
     ξ = D > zero(T) ? 2B^2 / (D + s) : (s - D) / (16A)
     for _ in 1:2
@@ -374,6 +373,23 @@ end
         ξ = iszero(fp) ? ξ : ξ - (((8ξ + 8A) * ξ + D) * ξ - B^2) / fp
     end
     complex(ξ)
+end
+
+# Coefficients of R(r) = r⁴ + A r² + B r + C, and D = 2A² − 8C (linear coefficient of the Ferrari resolvent).
+@inline function _radial_coeffs(metric::Kerr, η, λ)
+    a = metric.spin
+    A = a^2 - η - λ * λ
+    C = -a^2 * η
+    promote(A, 2 * (η + (λ - a)^2), C, 2A^2 - 8C)
+end
+# From the screen point: B and D are sums of squares that vanish at the principal null direction (α, β) = (−a sinθo, 0),
+# so they keep full relative precision near it (formed from η, λ they lose it to cancellation).
+@inline function _radial_coeffs(metric::Kerr, α, β, θo)
+    a = metric.spin
+    s, c = sincos(θo)
+    u = α + a * s
+    w = u * (2a * s - u) - β^2    # A − 2a²cos²θo = a²sin²θo − α² − β²
+    promote(2 * (a * c)^2 + w, 2 * (u^2 + β^2), -a^2 * ((α - a) * (α + a) * c^2 + β^2), 2 * (w^2 + (2a * s * β)^2))
 end
 
 """
@@ -386,14 +402,17 @@ With two real roots they come first: `(r1, r2)` real, `(r3, r4)` a conjugate pai
 - `η`  : Reduced Carter constant
 - `λ`  : Reduced azimuthal angular momentum
 """
-function get_radial_roots(metric::Kerr{T}, η, λ) where {T}
-    a = metric.spin
+get_radial_roots(metric::Kerr, η, λ) = _radial_roots(_radial_coeffs(metric, η, λ)...)
 
-    a2 = a^2
-    A = a2 - η - λ * λ
+"""
+Radial roots of the ray through the screen point `(α, β)` of an observer at inclination `θo`; same as
+`get_radial_roots(metric, η(metric, α, β, θo), λ(metric, α, θo))`, but accurate near the principal null direction
+`(α, β) = (−a sinθo, 0)`.
+"""
+get_radial_roots(metric::Kerr, α, β, θo) = _radial_roots(_radial_coeffs(metric, α, β, θo)...)
+
+function _radial_roots(A::T, B::T, C::T, D::T) where {T}
     A2 = A + A
-    B = T(2) * (η + (λ - a)^2)
-    C = -a2 * η
 
     P = -A^2 / T(12) - C
     Q = -A / T(3) * (A * A / T(36) + zero(T)im - C) - B^2 / T(8)
@@ -405,7 +424,7 @@ function get_radial_roots(metric::Kerr{T}, η, λ) where {T}
 
     v = -P .* _complex_inv.(T(3) .* Cs)
 
-    ξ0 = _resolvent_root(A, B, C, _argmax_real((Cs .+ v)...) - A / T(3))
+    ξ0 = _resolvent_root(A, B, D, _argmax_real((Cs .+ v)...) - A / T(3))
     ξ02 = 2ξ0
 
     predet1 = A2 + ξ02

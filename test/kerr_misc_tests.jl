@@ -54,6 +54,23 @@
         end
     end
 
+    @testset "radial roots from the screen point near the principal null direction" begin
+        # a = 0.94, θo = π/4, 1e-5 from the PND pixel (−a sinθo, 0); expected roots (sorted by imag) from a 512-bit computation
+        args = (0.94f0, -0.66467035f0, 1.0f-5, 0.7853982f0)
+        x = 7.381163797571832e-6
+        expected = [x - 0.6646956085642113im, -x - 0.6646751463657427im, -x + 0.6646751463657427im, x + 0.6646956085642113im]
+        for (T, rtol) in ((Float32, 1e-6), (Float64, 1e-14))
+            a, α, β, θo = T.(args)
+            r = sort(collect(Complex{Float64}.(get_radial_roots(Krang.Kerr(a), α, β, θo))), by = imag)
+            @test maximum(abs, r .- expected) < rtol * maximum(abs, expected)
+        end
+        # away from it: same roots as from η, λ
+        for T in (Float32, Float64), (a, α, β, θo) in ((0.9, 5.0, 5.0, π / 4), (0.5, -3.0, 0.5, 1.2), (0.01, 0.2, -7.0, 0.1))
+            m = Krang.Kerr(T(a))
+            @test collect(get_radial_roots(m, T(α), T(β), T(θo))) ≈ collect(get_radial_roots(m, η(m, T(α), T(β), T(θo)), λ(m, T(α), T(θo)))) rtol = 10eps(T)
+        end
+    end
+
     @testset "_isreal2 near-zero roots" begin
         # Schwarzschild r=0 root: ~3e-15 + 3e-15·i, must classify real.
         ηv = η(ssmet, 0.0, 50.0, π/3)
