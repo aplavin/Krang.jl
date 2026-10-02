@@ -384,14 +384,21 @@ end
     C = -a^2 * η
     promote(A, 2 * (η + (λ - a)^2), C, 2A^2 - 8C)
 end
-# From the screen point: B and D are sums of squares that vanish at the principal null direction (α, β) = (−a sinθo, 0),
-# so they keep full relative precision near it (formed from η, λ they lose it to cancellation).
-@inline function _radial_coeffs(metric::Kerr, α, β, θo)
-    a = metric.spin
+# Screen-point quantities shared by the radial and the θ side: u = α + a·sinθo (the α-offset from the principal null
+# direction (−a sinθo, 0)), w = a²sin²θo − α² − β² in the product form u(2a sinθo − u) − β² (the cancellation carried
+# exactly by u), and v = 2a·sinθo·β. Both sides degenerate where w² + v² = 0, i.e. at the principal null direction.
+@inline function _screen_wv(a, α, β, θo)
     s, c = sincos(θo)
     u = α + a * s
-    w = u * (2a * s - u) - β^2    # A − 2a²cos²θo = a²sin²θo − α² − β²
-    promote(2 * (a * c)^2 + w, 2 * (u^2 + β^2), -a^2 * ((α - a) * (α + a) * c^2 + β^2), 2 * (w^2 + (2a * s * β)^2))
+    (; s, c, u, w = u * (2a * s - u) - β^2, v = 2a * s * β)
+end
+
+# From the screen point: B = 2(β² + u²) and D = 2(w² + v²) are sums of squares that vanish at the principal null
+# direction, so they keep full relative precision near it (formed from η, λ they lose it to cancellation).
+@inline function _radial_coeffs(metric::Kerr, α, β, θo)
+    a = metric.spin
+    (; c, u, w, v) = _screen_wv(a, α, β, θo)
+    promote(2 * (a * c)^2 + w, 2 * (u^2 + β^2), -a^2 * ((α - a) * (α + a) * c^2 + β^2), 2 * (w^2 + v^2))
 end
 
 """
@@ -1890,16 +1897,17 @@ end
 end
 
 # The same roots anchored at the observer (pixels), cancellation-free from the screen point: Θ(θo) = β² gives
-# a²(u₊ − uo)(uo − u₋) = β²sin²θo, and a²(u₊ + u₋ − 2uo) = a²sin²θo − α² − β² =: Δ, so D = √(Δ² + 4a²β²sin²θo);
-# u₊ − uo and uo − u₋ are the larger of (D ± Δ)/2a² directly and the smaller from their product (the observer sits
-# at a turning point as β → 0, and near the pole u₊ − u₋ ≪ 1); a²(1 − u₋) = a²sin²θo + a²(uo − u₋).
+# a²(u₊ − uo)(uo − u₋) = β²sin²θo, and a²(u₊ + u₋ − 2uo) = a²sin²θo − α² − β² = w (`_screen_wv`), so
+# D = √(w² + v²), v = 2a·sinθo·β; u₊ − uo and uo − u₋ are the larger of (D ± w)/2a² directly and the smaller from
+# their product (the observer sits at a turning point as β → 0, and near the pole u₊ − u₋ ≪ 1);
+# a²(1 − u₋) = a²sin²θo + a²(uo − u₋).
 @inline function _θ_roots_observer(met::Kerr, θo, α, β, λ)
     a2 = met.spin^2
-    s, c = sincos(θo)
+    (; s, c, w, v) = _screen_wv(met.spin, α, β, θo)
     s2, c2 = s^2, c^2
-    Δ = a2 * s2 - α^2 - β^2
+    Δ = w
     Pβ = β^2 * s2
-    D = √(Δ^2 + 4 * a2 * Pβ)
+    D = √(Δ^2 + v^2)
     d_up, ad_um = Δ >= zero(Δ) ? ((D + Δ) / (2a2), 2a2 * Pβ / (D + Δ)) : (2Pβ / (D - Δ), (D - Δ) / 2)
     one_m_um_a2 = a2 * s2 + ad_um
     (up = min(c2 + d_up, one(c2)), um_a2 = a2 * c2 - ad_um, one_m_up = λ^2 / one_m_um_a2, D, one_m_um_a2, d_up, ad_um)
@@ -1913,15 +1921,15 @@ end
 end
 
 # Principal-branch (|w| ≤ K) integrals at the Jacobi state (sn, cn², dn²) of w, Carlson form:
-# (w = F(am w|k), Pϕ, Pt); `Val(N)` evaluates the first N of them (R_F; + R_J; + R_D).
+# (w = F(am w|k), Pϕ, Pt); `Val(N)` evaluates the first N of them (R_F; + R_J; + R_D), the others are NaN.
 @inline function _θ_principal(P, sn::T, cn2::T, dn2::T, ::Val{N}) where {T,N}
     rf, _ = JacobiElliptic.CarlsonAlg.DRF(cn2, dn2, one(T))
     w = sn * rf
-    N == 1 && return w, zero(T), zero(T)
+    N == 1 && return w, T(NaN), T(NaN)
     sn2 = sn * sn
     rj, _ = JacobiElliptic.CarlsonAlg.DRJ(cn2, dn2, one(T), P.p0 + P.p1 * cn2)
     Pϕ = sn * muladd(P.ϕ_rj * sn2, rj, P.ϕ_rf * rf)
-    N == 2 && return w, Pϕ, zero(T)
+    N == 2 && return w, Pϕ, T(NaN)
     rd, _ = JacobiElliptic.CarlsonAlg.DRD(cn2, dn2, one(T))
     w, Pϕ, sn * muladd(P.t_rd * sn2, rd, P.t_rf * rf)
 end
@@ -1961,12 +1969,14 @@ end
 
 """
     θ_motion(pix)
-    θ_motion(metric, θo, η, λ, α, β)
+    θ_motion(metric, θo, α, β)
 
-[`ThetaMotion`](@ref) of a pixel's geodesic.
+[`ThetaMotion`](@ref) of the geodesic through the screen point (α, β) of an observer at inclination θo.
 """
-@inline θ_motion(pix::AbstractPixel) = θ_motion(metric(pix), inclination(pix), η(pix), λ(pix), screen_coordinate(pix)...)
-@inline θ_motion(met::Kerr, θo, η, λ, α, β) = _θ_motion(met, θo, η, λ, α, β, _θ_roots_observer(met, θo, α, β, λ), nothing)
+@inline θ_motion(pix::AbstractPixel) = _θ_motion(metric(pix), inclination(pix), η(pix), λ(pix), screen_coordinate(pix)...)
+@inline θ_motion(met::Kerr, θo, α, β) = _θ_motion(met, θo, η(met, α, β, θo), λ(met, α, θo), α, β)
+# for callers that already hold η = η(met, α, β, θo) and λ = λ(met, α, θo)
+@inline _θ_motion(met::Kerr, θo, η, λ, α, β) = _θ_motion(met, θo, η, λ, α, β, _θ_roots_observer(met, θo, α, β, λ), nothing)
 
 # `roots`: `_θ_roots_observer` or `_θ_roots`. `cached`: the pixel's ((τo, τhat), (Go_ϕ, Ĝϕ), (Go_t, Ĝt)), or `nothing`.
 @inline function _θ_motion(met::Kerr, θo, η, λ, α, β, roots, cached)
@@ -1976,8 +1986,8 @@ end
     isvortical = η < zero(η)
     cosθo = cos(θo)
     uo = cosθo^2
-    signθo = θo > oftype(cosθo, π / 2) ? -one(cosθo) : one(cosθo)   # no Float64 on the GPU
-    signβ = β < zero(β) ? -one(cosθo) : one(cosθo)
+    signθo = signbit(cosθo) ? -one(cosθo) : one(cosθo)
+    signβ = _signβ(β)
     tempfac = inv(√abs(um_a2))
     if isvortical
         k = -D / um_a2                                           # = 1 − u₊/u₋

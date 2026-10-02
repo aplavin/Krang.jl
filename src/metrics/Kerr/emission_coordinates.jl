@@ -217,7 +217,7 @@ Ray trace a point that appears at the screen coordinate (`α`, `β`) for an obse
 end
 
 function θs(metric::Kerr, α, β, θo, τ)
-    tm = θ_motion(metric, θo, η(metric, α, β, θo), λ(metric, α, θo), α, β)
+    tm = θ_motion(metric, θo, α, β)
     sn, _, dn = _jacobi_sncndn(_θ_w(tm, τ), tm.k)
     return acos(clamp(_θ_cos(tm, sn, dn), -one(sn), one(sn)))
 end

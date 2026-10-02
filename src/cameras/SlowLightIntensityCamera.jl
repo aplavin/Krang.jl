@@ -83,7 +83,7 @@ function SlowLightIntensityPixel(met::Kerr{T}, α, β, θo) where {T}
     τ_total = total_mino_time(met, roots)
     Iϕ_inf_temp = Krang.Iϕ_inf(met, roots, tempλ)
     It_inf_temp = Krang.It_inf(met, roots, tempλ)
-    tm = θ_motion(met, θo, tempη, tempλ, α, β)
+    tm = _θ_motion(met, θo, tempη, tempλ, α, β)
 
     SlowLightIntensityPixel(
         met,

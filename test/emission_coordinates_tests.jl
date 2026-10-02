@@ -426,4 +426,14 @@
             # τ, intrinsically Float32-imprecise (~30% vs Float64); finiteness is the guard.
         end
     end
+
+    @testset "Float32 acos domain (near-critical ray to the pole)" begin
+        # cosθ of this photon-ring ray reaching θ≈π is in [-1,1] mathematically but rounds just past −1 in Float32
+        α, β, θo, τ = -0.005088f0, -5.452478f0, 0.296706f0, 0.525125f0
+        c32 = Krang.emission_coordinates(Krang.SlowLightIntensityPixel(Kerr(0.9f0), α, β, θo), τ)
+        c64 = Krang.emission_coordinates(
+            Krang.SlowLightIntensityPixel(Kerr(0.9), Float64(α), Float64(β), Float64(θo)), Float64(τ))
+        @test all(isfinite, (c32[2], c32[3]))
+        @test c32[3] ≈ c64[3] atol = 1e-3
+    end
 end
