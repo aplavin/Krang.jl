@@ -141,43 +141,28 @@ function t_kerr_schild(metric::Kerr{T}, tBL, rBL) where {T}
     return tBL + term1 + term2
 end
 
-function ϕ_kerr_schild(metric::Kerr{T}, rBL, ϕBL) where {T}
+"""
+Precomputed constants of the Boyer–Lindquist ↔ Kerr–Schild azimuth shift
+ϕ_KS − ϕ_BL = a/(r₊−r₋)·log|(r−r₊)/(r−r₋)| − atan(a, r), which diverges at the horizons r = r±.
+`rp` is `horizon(metric)`, the threshold below which callers reject emission radii.
+"""
+struct KerrSchildAzimuth{T}
+    a::T
+    rp::T
+    rm::T
+    "a / (r₊ − r₋)"
+    c::T
+end
+function KerrSchildAzimuth(metric::Kerr{T}) where {T}
     a = metric.spin
     temp = sqrt(1 - a^2)
-    rp = 1 + temp
-    rm = 1 - temp
-    num = rBL - rp + eps(T)
-    den = rBL - rm + eps(T)
-
-    term1 = a / (2temp) * log(abs(num / den))
-    term2 = -atan(a, rBL)
-    ans = ϕBL + term1 + term2
-    if isinf(ans)
-        has_metal() ||
-            @warn "ϕ_kerr_schild is inf at rs=$rBL. This usually happens if the ray intersects the horizon."
-        return ϕBL + term2
-    end
-    return ans
+    KerrSchildAzimuth(a, horizon(metric), 1 - temp, a / (2temp))
 end
 
-function ϕ_BL(metric::Kerr{T}, rKS, ϕKS) where {T}
-    a = metric.spin
-    temp = sqrt(1 - a^2)
-    rp = 1 + temp
-    rm = 1 - temp
-    num = rKS - rp + eps(T)
-    den = rKS - rm + eps(T)
-
-    term1 = -a / (2temp) * log(abs(num / den))
-    term2 = atan(a, rKS)
-    ans = ϕKS + term1 + term2
-    if isinf(ans)
-        has_metal() ||
-            @warn "ϕ_BL is inf at rs=$rKS. This usually happens if the ray intersects the horizon."
-        return ϕKS + term2
-    end
-    return ans
-end
+@inline ϕ_kerr_schild(k::KerrSchildAzimuth, rBL, ϕBL) = ϕBL + k.c * log(abs((rBL - k.rp) / (rBL - k.rm))) - atan(k.a, rBL)
+@inline ϕ_BL(k::KerrSchildAzimuth, rKS, ϕKS) = ϕKS - k.c * log(abs((rKS - k.rp) / (rKS - k.rm))) + atan(k.a, rKS)
+ϕ_kerr_schild(metric::Kerr, rBL, ϕBL) = ϕ_kerr_schild(KerrSchildAzimuth(metric), rBL, ϕBL)
+ϕ_BL(metric::Kerr, rKS, ϕKS) = ϕ_BL(KerrSchildAzimuth(metric), rKS, ϕKS)
 
 
 """    

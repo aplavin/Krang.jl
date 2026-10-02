@@ -61,6 +61,23 @@
         @test yrat ≈ 1.0 atol = 1e-5
         @test zrat ≈ 1.0 atol = 1e-5
 
+        # azimuth shift ϕ_KS − ϕ_BL vs 256-bit references, incl. 1e-9 outside the horizon; ϕ_BL inverts it
+        for (a, r, shift) in ((0.5, 5.0, -0.2266786180940976), (0.9, 1.4358898953540675, -21.812318870866356))
+            k = Krang.KerrSchildAzimuth(Krang.Kerr(a))
+            @test Krang.ϕ_kerr_schild(k, r, 0.3) - 0.3 ≈ shift rtol = 1e-6
+            @test Krang.ϕ_kerr_schild(Krang.Kerr(a), r, 0.3) === Krang.ϕ_kerr_schild(k, r, 0.3)
+            @test Krang.ϕ_BL(k, r, Krang.ϕ_kerr_schild(k, r, 0.3)) ≈ 0.3 atol = 1e-12
+        end
+        # rp is the horizon callers reject at: finite just outside it, divergent on it
+        for T in (Float32, Float64), a in (0.1, 0.5, 0.9, 0.998)
+            met = Krang.Kerr(T(a))
+            k = Krang.KerrSchildAzimuth(met)
+            @test k.rp === Krang.horizon(met)
+            @test isfinite(Krang.ϕ_kerr_schild(k, nextfloat(k.rp), zero(T)))
+            @test isfinite(Krang.ϕ_BL(k, nextfloat(k.rp), zero(T)))
+            @test Krang.ϕ_kerr_schild(k, k.rp, zero(T)) == -T(Inf)
+        end
+
         # ϕ_kerr_schild / ϕ_BL must return T (not Union{T, Float64}) on Float32.
         let metf = Krang.Kerr(0.5f0)
             @test (@inferred Float32 Krang.ϕ_kerr_schild(metf, 5.0f0, 0.0f0)) isa Float32
