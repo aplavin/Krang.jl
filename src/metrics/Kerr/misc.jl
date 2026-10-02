@@ -418,7 +418,9 @@ function _radial_roots(A::T, B::T, C::T, D::T) where {T}
     Q = -A / T(3) * (A * A / T(36) + zero(T)im - C) - B^2 / T(8)
 
     negΔ3 = T(4) * P * P * P + T(27) * (Q^2)
-    ωp = _complex_cbrt(-Q / T(2) + _complex_sqrt(negΔ3 / T(108)) + zero(T)im)
+    # Cardano branch aligned with −Q (the other sign cancels, down to ωp = 0 and 0/0 below)
+    sq = _complex_sqrt(negΔ3 / T(108) + zero(T)im)
+    ωp = _complex_cbrt(-Q / T(2) + (real(conj(Q) * sq) > zero(T) ? -sq : sq))
 
     Cs = (-T(1 / 2) + (√T(3) / 2)im, -T(1 / 2) - (√T(3) / 2)im, one(T) + zero(T)im) .* ωp
 

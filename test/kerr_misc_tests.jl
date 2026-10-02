@@ -71,6 +71,16 @@
         end
     end
 
+    @testset "Cardano branch without cancellation (Float32)" begin
+        # −Q/2 + √(Δ/108) cancelled to 0 here (all roots NaN); 512-bit reference roots
+        r = Krang.get_radial_roots(Krang.Kerr(0.998f0), -1.549091f0, 3.1984287f-6, 1.8946297f0)
+        @test all(isfinite, r)
+        @test collect(real.(r[1:2])) ≈ [-1.3798985109589308, 0.7746371575463731] rtol = 4eps(1f0)
+        @test r[3] ≈ conj(r[4])
+        @test real(r[3]) ≈ 0.30263067670627886 rtol = 4eps(1f0)
+        @test abs(imag(r[3])) ≈ 0.20210489368406004 rtol = 4eps(1f0)
+    end
+
     @testset "_isreal2 near-zero roots" begin
         # Schwarzschild r=0 root: ~3e-15 + 3e-15·i, must classify real.
         ηv = η(ssmet, 0.0, 50.0, π/3)
