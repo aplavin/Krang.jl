@@ -1986,16 +1986,17 @@ end
     sn, cn, √max(one(T) - m * sn * sn, zero(T))
 end
 
-# Principal-branch (|w| ≤ K) integrals at the Jacobi state (sn, cn², dn²) of w, Carlson form:
-# (w = F(am w|k), Pϕ, Pt); `Val(N)` evaluates the first N of them (R_F; + R_J; + R_D), the others are NaN.
-@inline function _θ_principal(P, sn::T, cn2::T, dn2::T, ::Val{N}) where {T,N}
+# Principal-branch (|w| ≤ K) integrals at the Jacobi state (sn, cn², dn²) of w, Carlson form: (w = F(am w|k), Pϕ, Pt).
+# `mode`: `nothing` evaluates w only (R_F), `NoEmissionTime()` also Pϕ (+ R_J), `WithEmissionTime()` also Pt (+ R_D);
+# the others are NaN.
+@inline function _θ_principal(P, sn::T, cn2::T, dn2::T, mode::Union{Nothing,EmissionTimeMode}) where {T}
     rf, _ = JacobiElliptic.CarlsonAlg.DRF(cn2, dn2, one(T))
     w = sn * rf
-    N == 1 && return w, T(NaN), T(NaN)
+    isnothing(mode) && return w, T(NaN), T(NaN)
     sn2 = sn * sn
     rj, _ = JacobiElliptic.CarlsonAlg.DRJ(cn2, dn2, one(T), P.p0 + P.p1 * cn2)
     Pϕ = sn * muladd(P.ϕ_rj * sn2, rj, P.ϕ_rf * rf)
-    N == 2 && return w, Pϕ, T(NaN)
+    mode isa NoEmissionTime && return w, Pϕ, T(NaN)
     rd, _ = JacobiElliptic.CarlsonAlg.DRD(cn2, dn2, one(T))
     w, Pϕ, sn * muladd(P.t_rd * sn2, rd, P.t_rf * rf)
 end
@@ -2041,11 +2042,12 @@ end
 """
 @inline θ_motion(pix::AbstractPixel) = _θ_motion(metric(pix), inclination(pix), η(pix), λ(pix), screen_coordinate(pix)...)
 @inline θ_motion(met::Kerr, θo, α, β) = _θ_motion(met, θo, η(met, α, β, θo), λ(met, α, θo), α, β)
-# for callers that already hold η = η(met, α, β, θo) and λ = λ(met, α, θo)
-@inline _θ_motion(met::Kerr, θo, η, λ, α, β) = _θ_motion(met, θo, η, λ, α, β, _θ_roots_observer(met, θo, α, β, λ), nothing)
+# for callers that already hold η = η(met, α, β, θo) and λ = λ(met, α, θo); `NoEmissionTime()` leaves Go_t, Ĝt NaN
+@inline _θ_motion(met::Kerr, θo, η, λ, α, β, mode::EmissionTimeMode = WithEmissionTime()) =
+    _θ_motion(met, θo, η, λ, α, β, _θ_roots_observer(met, θo, α, β, λ), nothing, mode)
 
 # `roots`: `_θ_roots_observer` or `_θ_roots`. `cached`: the pixel's ((τo, τhat), (Go_ϕ, Ĝϕ), (Go_t, Ĝt)), or `nothing`.
-@inline function _θ_motion(met::Kerr, θo, η, λ, α, β, roots, cached)
+@inline function _θ_motion(met::Kerr, θo, η, λ, α, β, roots, cached, mode::EmissionTimeMode = WithEmissionTime())
     a2 = met.spin^2
     (; up, um_a2, one_m_up, D, one_m_um_a2, d_up, ad_um) = roots
     um, up_m_um, one_m_um = um_a2 / a2, D / a2, one_m_um_a2 / a2   # vortical only (a ≠ 0)
@@ -2074,16 +2076,16 @@ end
         P = (p0 = one_m_up, p1 = up, ϕ_rf = tempfac, ϕ_rj = tempfac * up / 3,  # Π characteristic n = u₊
             t_rf = zero(up), t_rd = tempfac * up / 3)              # ∫u dτ = tempfac·u₊·(w − E(am w))/k
     end
-    (τo, τhat), (Go_ϕ, Ghat_ϕ), (Go_t, Ghat_t) = _θ_observer_integrals(cached, P, k, tempfac, sn_o, cn2_o, 1 - k * sn_o^2)
+    (τo, τhat), (Go_ϕ, Ghat_ϕ), (Go_t, Ghat_t) = _θ_observer_integrals(cached, P, k, tempfac, sn_o, cn2_o, 1 - k * sn_o^2, mode)
     T = typeof(tempfac)
     ThetaMotion{T}(α, β, cosθo, signβ, σ, isvortical, k, tempfac, up, um, one_m_up, up_m_um, cos_sn, cos_dn, P,
         τo, τhat, Go_ϕ, Ghat_ϕ, Go_t, Ghat_t, _is_onaxis(θo), one_m_up < 1024 * eps(T)^2)
 end
 
-@inline _θ_observer_integrals(cached, P, k, tempfac, sn_o, cn2_o, dn2_o) = cached
-@inline function _θ_observer_integrals(::Nothing, P, k, tempfac, sn_o, cn2_o, dn2_o)
-    wo, Go_ϕ, Go_t = _θ_principal(P, sn_o, cn2_o, dn2_o, Val(3))
-    K, Kϕ, Kt = _θ_principal(P, one(sn_o), zero(sn_o), 1 - k, Val(3))   # complete: sn = 1, cn = 0
+@inline _θ_observer_integrals(cached, P, k, tempfac, sn_o, cn2_o, dn2_o, mode) = cached
+@inline function _θ_observer_integrals(::Nothing, P, k, tempfac, sn_o, cn2_o, dn2_o, mode)
+    wo, Go_ϕ, Go_t = _θ_principal(P, sn_o, cn2_o, dn2_o, mode)
+    K, Kϕ, Kt = _θ_principal(P, one(sn_o), zero(sn_o), 1 - k, mode)   # complete: sn = 1, cn = 0
     (tempfac * wo, 2 * tempfac * K), (Go_ϕ, 2 * Kϕ), (Go_t, 2 * Kt)
 end
 
@@ -2093,29 +2095,29 @@ end
 @inline _θ_νθ(tm::ThetaMotion, sn, cn) = tm.signβ * cn * (tm.isvortical ? sn : one(sn)) > zero(sn)
 
 # (Gθ, Gϕ, Gt) at quasi-period j, s = ±1 the sign of the principal branch, (sn, cn², dn²) its Jacobi state.
-@inline function _θ_G(tm::ThetaMotion{T}, j, s, sn::T, cn2::T, dn2::T, sv::Val) where {T}
-    w, Pϕ, Pt = _θ_principal(tm.P, sn, cn2, dn2, sv)
+@inline function _θ_G(tm::ThetaMotion{T}, j, s, sn::T, cn2::T, dn2::T, mode::EmissionTimeMode) where {T}
+    w, Pϕ, Pt = _θ_principal(tm.P, sn, cn2, dn2, mode)
     (tm.σ * (muladd(j, tm.τhat, s * tm.tempfac * w) - tm.τo),
         tm.σ * (muladd(j, tm.Ghat_ϕ, s * Pϕ) - tm.Go_ϕ),
         tm.σ * (muladd(j, tm.Ghat_t, s * Pt) - tm.Go_t))
 end
 
 # (Gϕ, Gt, j) at Mino time τ from the Jacobi state (sn, cn, dn) of w(τ) (fresh, or iterated by addition formulas)
-@inline function _θ_G_τ(tm::ThetaMotion{T}, τ::T, sn::T, cn::T, dn::T, sv::Val) where {T}
+@inline function _θ_G_τ(tm::ThetaMotion{T}, τ::T, sn::T, cn::T, dn::T, mode::EmissionTimeMode) where {T}
     j = round((tm.τo + tm.σ * τ) / tm.τhat)
-    _, Gϕ, Gt = _θ_G(tm, j, iszero(rem(j, 2)) ? one(T) : -one(T), sn, cn * cn, dn * dn, sv)
+    _, Gϕ, Gt = _θ_G(tm, j, iszero(rem(j, 2)) ? one(T) : -one(T), sn, cn * cn, dn * dn, mode)
     Gϕ, Gt, j
 end
 
 """
-    _θ_at(tm, τ, Val(N)) -> (cosθ, νθ, Gϕ, Gt, j)
+    _θ_at(tm, τ, mode) -> (cosθ, νθ, Gϕ, Gt, j)
 
 θ side at Mino time τ: the Jacobi state of `w(τ)` gives cosθ and the polar direction; `Gϕ`, `Gt` as in `_θ_principal`
-(`Val(2)`: no `Gt`). `|j|` counts the pole passages.
+(`NoEmissionTime()`: `Gt` is NaN). `|j|` counts the pole passages.
 """
-@inline function _θ_at(tm::ThetaMotion{T}, τ::T, sv::Val) where {T}
+@inline function _θ_at(tm::ThetaMotion{T}, τ::T, mode::EmissionTimeMode) where {T}
     sn, cn, dn = _jacobi_sncndn(_θ_w(tm, τ), tm.k)
-    Gϕ, Gt, j = _θ_G_τ(tm, τ, sn, cn, dn, sv)
+    Gϕ, Gt, j = _θ_G_τ(tm, τ, sn, cn, dn, mode)
     _θ_cos(tm, sn, dn), _θ_νθ(tm, sn, cn), Gϕ, Gt, j
 end
 
@@ -2135,12 +2137,12 @@ end
 @inline _θ_isindir(tm::ThetaMotion, cosθs, m, m0) = abs(cosθs) < abs(tm.cosθo) ? m0 == 1 : isodd(m - m0)
 
 """
-    _θ_crossing(tm, θs, isindir, n, Val(N)) -> (; ok, G = (Gθ, Gϕ, Gt), Ps = principal (Gθ, Gϕ, Gt) at θs, j, νθ)
+    _θ_crossing(tm, θs, isindir, n, mode) -> (; ok, G = (Gθ, Gϕ, Gt), Ps = principal (Gθ, Gϕ, Gt) at θs, j, νθ)
 
 The crossing of inclination θs labelled `(isindir, n)` (see `_θ_isindir`); `Gθ` is its Mino time. `ok = false` when θs
 is out of reach or the label names no crossing.
 """
-@inline function _θ_crossing(tm::ThetaMotion{T}, θs::T, isindir, n, sv::Val) where {T}
+@inline function _θ_crossing(tm::ThetaMotion{T}, θs::T, isindir, n, mode::Union{Nothing,EmissionTimeMode}) where {T}
     sinθs, cosθs = sincos(θs)
     sinθs2 = sinθs^2
     # principal Jacobi state where θ = θs (sn ≥ 0 for vortical), u₊ − cos²θs = sin²θs − (1 − u₊)
@@ -2160,7 +2162,7 @@ is out of reach or the label names no crossing.
     l = tm.σ * m                       # turning-point interval of the crossing, in w
     s = iszero(rem(l, 2)) ? one(T) : -one(T)
     j = tm.isvortical ? ceil(l / 2) : l
-    w, Pϕ, Pt = _θ_principal(tm.P, sn, cn2, one(T) - tm.k * sn^2, sv)
+    w, Pϕ, Pt = _θ_principal(tm.P, sn, cn2, one(T) - tm.k * sn^2, mode)
     G = (tm.σ * (muladd(j, tm.τhat, s * tm.tempfac * w) - tm.τo),
         tm.σ * (muladd(j, tm.Ghat_ϕ, s * Pϕ) - tm.Go_ϕ),
         tm.σ * (muladd(j, tm.Ghat_t, s * Pt) - tm.Go_t))
@@ -2182,9 +2184,9 @@ function mino_time(pix::AbstractPixel, θs, isindir, n)
 end
 
 # (G, principal G at θs, Go, Ĝ, isvortical, ok) of the i-th θ-side integral (Gθ, Gϕ, Gt) at a labelled crossing.
-@inline function _G_labelled(pix::AbstractPixel, θs::T, isindir, n, sv::Val{i}) where {T,i}
+@inline function _G_labelled(pix::AbstractPixel, θs::T, isindir, n, i, mode) where {T}
     tm = θ_motion(pix)
-    c = _θ_crossing(tm, θs, isindir, n, sv)
+    c = _θ_crossing(tm, θs, isindir, n, mode)
     Go, Ghat = ((tm.τo, tm.τhat), (tm.Go_ϕ, tm.Ghat_ϕ), (tm.Go_t, tm.Ghat_t))[i]
     c.ok ? (c.G[i], c.Ps[i], Go, Ghat, tm.isvortical, true) : (zero(T), zero(T), Go, Ghat, tm.isvortical, false)
 end
@@ -2200,9 +2202,9 @@ See [`θ_potential(x)`](@ref) for an implementation of \$\\Theta(\theta)\$.
 - `isindir` : Is the path direct or indirect?
 - `n` : nth image ordered by minotime
 """
-@inline Gθ(pix::AbstractPixel, θs, isindir, n) = _G_labelled(pix, θs, isindir, n, Val(1))
-@inline Gϕ(pix::AbstractPixel, θs, isindir, n) = _G_labelled(pix, θs, isindir, n, Val(2))
-@inline Gt(pix::AbstractPixel, θs, isindir, n) = _G_labelled(pix, θs, isindir, n, Val(3))
+@inline Gθ(pix::AbstractPixel, θs, isindir, n) = _G_labelled(pix, θs, isindir, n, 1, nothing)
+@inline Gϕ(pix::AbstractPixel, θs, isindir, n) = _G_labelled(pix, θs, isindir, n, 2, NoEmissionTime())
+@inline Gt(pix::AbstractPixel, θs, isindir, n) = _G_labelled(pix, θs, isindir, n, 3, WithEmissionTime())
 
 # principal Gθ at the inclination reached at Mino time τ
 Gs(pix::AbstractPixel, τ) = emission_inclination(pix, τ)[2]

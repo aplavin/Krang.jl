@@ -19,6 +19,16 @@ Abstract Pixel Type
 """
 abstract type AbstractPixel end
 
+"""
+Whether Mino-time-parametrized emission coordinates include the emission time t:
+[`NoEmissionTime`](@ref) (static media) or [`WithEmissionTime`](@ref) (time-dependent media).
+"""
+abstract type EmissionTimeMode end
+"""Emission coordinates without the emission time: azimuth, not time, integrals."""
+struct NoEmissionTime <: EmissionTimeMode end
+"""Emission coordinates including the emission time."""
+struct WithEmissionTime <: EmissionTimeMode end
+
 function _build_screen(
     pixel_type,
     met,

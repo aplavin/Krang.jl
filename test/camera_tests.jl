@@ -62,4 +62,56 @@
         )
         @test isconcretetype(eltype(screen.pixels))
     end
+
+    @testset "MinoTimePixel ($T)" for T in (Float64, Float32)
+        met = Krang.Kerr(T(0.9))
+        # radial cases 2, 3, 4 (and vortical) at θo = 60° and 20°
+        for (α, β, θod) in ((5.0, 5.0, 60.0), (2.0, 1.0, 60.0), (1.0, -3.0, 60.0), (0.3, -0.2, 20.0), (-0.5, 0.4, 45.0))
+            α, β, θo = T(α), T(β), T(deg2rad(θod))
+            ref = Krang.SlowLightIntensityPixel(met, α, β, θo)
+            pt = Krang.MinoTimePixel(Krang.WithEmissionTime(), met, α, β, θo)
+            ps = Krang.MinoTimePixel(Krang.NoEmissionTime(), met, α, β, θo)
+            @test pt isa Krang.MinoTimePixel{Krang.WithEmissionTime} && ps isa Krang.MinoTimePixel{Krang.NoEmissionTime}
+            for p in (pt, ps)
+                @test (p.roots, p.I0_inf, p.total_mino_time, p.Ip_inf_m_I0_terms, p.Im_inf_m_I0_terms) ===
+                      (ref.roots, ref.I0_inf, ref.total_mino_time, ref.Ip_inf_m_I0_terms, ref.Im_inf_m_I0_terms)
+                @test Krang.absGϕo_Gϕhat(p) === ref.absGϕo_Gϕhat && Krang.absGθo_Gθhat(p) === ref.absGθo_Gθhat
+            end
+            @test (Krang.I1_inf_m_I0_terms(pt), Krang.I2_inf_m_I0_terms(pt)) === (ref.I1_inf_m_I0_terms, ref.I2_inf_m_I0_terms)
+            @test Krang.absGto_Gthat(pt) === ref.absGto_Gthat
+            # the cached θ side is the uncached one, bit for bit
+            @test isequal(Krang.θ_motion(pt), Krang.θ_motion(met, θo, α, β))
+            @test isequal(Krang.θ_motion(ps), Krang._θ_motion(met, θo, ps.η, ps.λ, α, β, Krang.NoEmissionTime()))
+            @test isnan(Krang.θ_motion(ps).Go_t)
+            τ = T(0.6) * pt.total_mino_time
+            @test isequal(Krang.emission_coordinates(pt, τ), Krang.emission_coordinates(ref, τ))
+            @test isequal(Krang.emission_coordinates_fast_light(ps, τ), Krang.emission_coordinates_fast_light(ref, τ))
+            # without the emission time: t is NaN, the rest unchanged
+            cs = Krang.emission_coordinates(ps, τ)
+            @test isnan(cs[1]) && isequal(cs[2:4], Krang.emission_coordinates(ref, τ)[2:4])
+        end
+
+        # sweep over spins, inclinations and screen points, both modes: the cached quantities equal
+        # SlowLightIntensityPixel's (isequal: degenerate points give NaN on both sides)
+        common(p) = (p.roots, p.I0_inf, p.total_mino_time, p.Ip_inf_m_I0_terms, p.Im_inf_m_I0_terms,
+            Krang.absGϕo_Gϕhat(p), Krang.absGθo_Gθhat(p), p.η, p.λ)
+        timeq(p) = (Krang.I1_inf_m_I0_terms(p), Krang.I2_inf_m_I0_terms(p), Krang.absGto_Gthat(p))
+        function check_sweep(met, α, β, θo)
+            ref = Krang.SlowLightIntensityPixel(met, α, β, θo)
+            pt = Krang.MinoTimePixel(Krang.WithEmissionTime(), met, α, β, θo)
+            ps = Krang.MinoTimePixel(Krang.NoEmissionTime(), met, α, β, θo)
+            @test isequal(common(pt), common(ref)) && isequal(common(ps), common(ref))
+            @test isequal(timeq(pt), timeq(ref))
+            @test isnan(Krang.θ_motion(ps).Go_t)
+            return count(Krang._isreal2, ref.roots)
+        end
+        numreals = [check_sweep(Krang.Kerr(T(a)), α, β, T(θo))
+                    for a in (0.1, 0.5, 0.94), θo in (π / 36, π / 6, π / 3, π / 2 - 0.05, 2π / 3),
+                        α in range(T(-8), T(8), length=17), β in range(T(-8), T(8), length=17)]
+        @test 4 in numreals && 2 in numreals
+        # vortical pixels
+        for (α, β, θod, a) in ((-0.15873016, 0.15873016, 20.0, 0.7), (0.3, 0.05, 30.0, 0.9))
+            @test check_sweep(Krang.Kerr(T(a)), T(α), T(β), T(deg2rad(θod))) == 0
+        end
+    end
 end

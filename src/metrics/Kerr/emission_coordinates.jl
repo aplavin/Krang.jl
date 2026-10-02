@@ -31,7 +31,7 @@ Returns 0 if the emission coordinates do not exist for that screen coordinate.
 - `n` : Image index
 """
 @inline function emission_radius(pix::Krang.AbstractPixel, θs::T, isindir, n) where {T}
-    c = _θ_crossing(θ_motion(pix), θs, isindir, n, Val(1))
+    c = _θ_crossing(θ_motion(pix), θs, isindir, n, nothing)
     c.ok || return (zero(T), true, true, 0, false)
     ans, νr, numreals, issuccess = @inline emission_radius(pix, c.G[1])
     return ans, νr, c.νθ, numreals, issuccess
@@ -98,7 +98,7 @@ half-orbit, and the image labels for which `Gθ(pix, θs, isindir, n)` is τ.
     m = unsafe_trunc(Int, abs(tm.isvortical ? floor(2x) : round(x)))
     m0 = iszero(m) ? 0 : _θ_m0(tm, cosθs)
     isindir = _θ_isindir(tm, cosθs, m, m0)
-    w, _, _ = _θ_principal(tm.P, tm.isvortical ? abs(sn) : sn, cn * cn, dn * dn, Val(1))
+    w, _, _ = _θ_principal(tm.P, tm.isvortical ? abs(sn) : sn, cn * cn, dn * dn, nothing)
     return acos(cosθs), tm.tempfac * w, tm.τo, tm.τhat, m - isindir, isindir
 end
 
@@ -115,8 +115,20 @@ Emission azimuth for point at Mino time τ whose image appears at screen coordin
 """
 @inline function emission_azimuth(pix::AbstractPixel, θs, rs, τ, νr, isindir, n)
     tm = θ_motion(pix)
-    c = _θ_crossing(tm, θs, isindir, n, Val(2))
+    c = _θ_crossing(tm, θs, isindir, n, NoEmissionTime())
     return Iϕ(pix, rs, τ, νr) + _λGϕ(tm, λ(pix), c.G[2], c.j, τ)
+end
+
+# Radial part of the emission azimuth at (rs, τ); needs no time integrals of the pixel.
+@inline function _radial_ϕ(pix::AbstractPixel, rs, τ, νr)
+    a = metric(pix).spin
+    half_aλ = a * λ(pix) / 2
+    _, _, Ip_s, Im_s = radial_w_I0_terms_integrals(metric(pix), rs, roots(pix), τ, νr)
+    Ip = Ip_inf_m_I0_terms(pix) - Ip_s
+    Im = Im_inf_m_I0_terms(pix) - Im_s
+    rp = 1 + √(1 - a^2)
+    rm = 1 - √(1 - a^2)
+    return 2a / (rp - rm) * ((rp - half_aλ) * Ip - (rm - half_aλ) * Im)
 end
 
 # Radial parts (It, Iϕ) of the emission time and azimuth at (rs, τ).
@@ -146,13 +158,12 @@ coordinate (`α`, `β`) for an observer located at inclination θo.
     # NB: I do not return θs since it is already known, and returning it might encourage bad coding errors
     err_return = (zero(T), zero(T), false, false, false)
     tm = θ_motion(pix)
-    c = _θ_crossing(tm, θs, isindir, n, Val(2))
+    c = _θ_crossing(tm, θs, isindir, n, NoEmissionTime())
     c.ok || return err_return
     τ = c.G[1]
     rs, νr, _, issuccess = emission_radius(pix, τ)
     issuccess || return err_return
-    _, Iϕ = _radial_tϕ(pix, rs, τ, νr)
-    return rs, Iϕ + _λGϕ(tm, λ(pix), c.G[2], c.j, τ), νr, c.νθ, true
+    return rs, _radial_ϕ(pix, rs, τ, νr) + _λGϕ(tm, λ(pix), c.G[2], c.j, τ), νr, c.νθ, true
 end
 
 """
@@ -168,9 +179,8 @@ Ray trace a point that appears at the screen coordinate (`α`, `β`) for an obse
     rs, νr, _, issuccess = @inline emission_radius(pix, τ)
     issuccess || return err_return
     tm = θ_motion(pix)
-    cosθs, νθ, Gϕ, _, j = _θ_at(tm, τ, Val(2))
-    _, Iϕ = _radial_tϕ(pix, rs, τ, νr)
-    return rs, acos(clamp(cosθs, -one(T), one(T))), Iϕ + _λGϕ(tm, λ(pix), Gϕ, j, τ), νr, νθ, true
+    cosθs, νθ, Gϕ, _, j = _θ_at(tm, τ, NoEmissionTime())
+    return rs, acos(clamp(cosθs, -one(T), one(T))), _radial_ϕ(pix, rs, τ, νr) + _λGϕ(tm, λ(pix), Gϕ, j, τ), νr, νθ, true
 end
 
 """
@@ -187,7 +197,7 @@ coordinate (`α`, `β`) for an observer located at inclination θo.
 @inline function emission_coordinates(pix::AbstractPixel, θs::T, isindir, n) where {T}
     err_return = (zero(T), zero(T), zero(T), false, false, false)
     tm = θ_motion(pix)
-    c = _θ_crossing(tm, θs, isindir, n, Val(3))
+    c = _θ_crossing(tm, θs, isindir, n, WithEmissionTime())
     c.ok || return err_return
     τ = c.G[1]
     rs, νr, _, issuccess = @inline emission_radius(pix, τ)
@@ -210,7 +220,7 @@ Ray trace a point that appears at the screen coordinate (`α`, `β`) for an obse
     rs, νr, _, issuccess = @inline emission_radius(pix, τ)
     issuccess || return err_return
     tm = θ_motion(pix)
-    cosθs, νθ, Gϕ, Gt, j = _θ_at(tm, τ, Val(3))
+    cosθs, νθ, Gϕ, Gt, j = _θ_at(tm, τ, WithEmissionTime())
     It, Iϕ = _radial_tϕ(pix, rs, τ, νr)
     a = metric(pix).spin
     return It + a^2 * Gt, rs, acos(clamp(cosθs, -one(T), one(T))), Iϕ + _λGϕ(tm, λ(pix), Gϕ, j, τ), νr, νθ, true

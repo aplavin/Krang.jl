@@ -341,10 +341,10 @@
         # Carlson-form principal integrals ≡ Legendre-API F, Π, (F − E)/m (complete and incomplete)
         let n = 0.97, m = 0.97 / -3.2, JE = Krang.JacobiElliptic
             P = (p0 = 1 - n, p1 = n, ϕ_rf = 1.0, ϕ_rj = n / 3, t_rf = 0.0, t_rd = 1 / 3)
-            @test collect(Krang._θ_principal(P, 1.0, 0.0, 1 - m, Val(3))) ≈
+            @test collect(Krang._θ_principal(P, 1.0, 0.0, 1 - m, Krang.WithEmissionTime())) ≈
                   [JE.K(m), JE.Pi(n, m), (JE.K(m) - JE.E(m)) / m] rtol = 1e-12
             φ = asin(0.6)
-            @test collect(Krang._θ_principal(P, 0.6, 1 - 0.6^2, 1 - m * 0.6^2, Val(3))) ≈
+            @test collect(Krang._θ_principal(P, 0.6, 1 - 0.6^2, 1 - m * 0.6^2, Krang.WithEmissionTime())) ≈
                   [JE.F(φ, m), JE.Pi(n, φ, m), (JE.F(φ, m) - JE.E(φ, m)) / m] rtol = 1e-12
         end
     end
@@ -353,7 +353,7 @@
         # Reference values: θ'' = Θ'(θ)/2 integrated with Vern9 (rtol 1e-13), θ'(0) = −β; Gϕ = ∫dτ/sin²θ, Gt = ∫cos²θ dτ.
         function θside(p, τ)
             c = Krang.emission_coordinates(p, τ)
-            _, _, Gϕ, Gt, _ = Krang._θ_at(Krang.θ_motion(p), τ, Val(3))
+            _, _, Gϕ, Gt, _ = Krang._θ_at(Krang.θ_motion(p), τ, Krang.WithEmissionTime())
             (c[3], Gϕ, Gt, c[6])
         end
         # vortical, mid inclination: before and after the equator-side turning point (τ ≈ 0.54);
