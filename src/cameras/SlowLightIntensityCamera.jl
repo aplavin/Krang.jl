@@ -70,7 +70,7 @@ Construct a `SlowLightIntensityPixel` object with the given Kerr metric, screen 
 
 # Details
 This function calculates the η and λ values using the provided Kerr metric and screen coordinates. 
-It then computes the radial roots and adjusts them if necessary. 
+It then computes the radial roots. 
 It also calculates the radial and angular antiderivatives. 
 Finally, it initializes a `SlowLightIntensityPixel` object with the calculated values and the provided parameters.
 """

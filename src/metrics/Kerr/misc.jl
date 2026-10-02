@@ -348,8 +348,37 @@ end
 ##----------------------------------------------------------------------------------------------------------------------
 # Radial functions
 ##----------------------------------------------------------------------------------------------------------------------
+# Throw-free complex helpers: Base `sqrt(::Complex)` rescales via `exponent`, which throws inside GPU kernels.
+@inline _complex_inv(z) = conj(z) / abs2(z)
+@inline _complex_cbrt(z) = abs(z)^(one(real(z)) / 3) * cis(angle(z) / 3)
+@inline function _complex_sqrt(z)
+    x, y = reim(z)
+    (x == 0) & (y == 0) && return complex(zero(x), y)
+    ξ = sqrt((hypot(x, y) + abs(x)) / 2)
+    η = y / (2ξ)
+    x >= 0 ? complex(ξ, η) : complex(abs(η), copysign(ξ, y))
+end
+@inline _argmax_real(x1, x2, x3) = real(x1) >= real(x2) ? (real(x1) >= real(x3) ? x1 : x3) : (real(x2) >= real(x3) ? x2 : x3)
+
+# Largest root ξ₀ ≥ 0 of the Ferrari resolvent f(ξ) = 8ξ³ + 8Aξ² + (2A² − 8C)ξ − B² (f(0) = −B²), given the
+# cubic-formula value ξc. Near a double root at ξ = 0 (R(r) ≈ (r² + A/2)², e.g. the principal null direction at a
+# pole-on screen centre) the cubic formula resolves ξ₀ only to ~√eps·A and B/√ξ₀ becomes 0/0. There the small-ξ
+# quadratic 8Aξ² + (2A² − 8C)ξ − B² = 0 is well conditioned; two Newton steps on the full cubic polish it.
+@inline function _resolvent_root(A::T, B::T, C::T, ξc::Complex{T}) where {T}
+    (A > zero(T) && real(ξc) < eps(T)^(one(T) / 4) * A) || return ξc
+    D = 2A^2 - 8C
+    s = √(D^2 + 32A * B^2)
+    ξ = D > zero(T) ? 2B^2 / (D + s) : (s - D) / (16A)
+    for _ in 1:2
+        fp = (24ξ + 16A) * ξ + D
+        ξ = iszero(fp) ? ξ : ξ - (((8ξ + 8A) * ξ + D) * ξ - B^2) / fp
+    end
+    complex(ξ)
+end
+
 """
-Returns roots of \$r^4 + (a^2-η-λ^2)r^2 + 2(η+(a-λ)^2)r - a^2η\$
+Returns roots of \$r^4 + (a^2-η-λ^2)r^2 + 2(η+(a-λ)^2)r - a^2η\$.
+With two real roots they come first: `(r1, r2)` real, `(r3, r4)` a conjugate pair.
 
 # Arguments
 
@@ -370,22 +399,21 @@ function get_radial_roots(metric::Kerr{T}, η, λ) where {T}
     Q = -A / T(3) * (A * A / T(36) + zero(T)im - C) - B^2 / T(8)
 
     negΔ3 = T(4) * P * P * P + T(27) * (Q^2)
-    ωp = ^(-Q / T(2) + sqrt(negΔ3 / T(108)) + zero(T)im, T(1 / 3))
+    ωp = _complex_cbrt(-Q / T(2) + _complex_sqrt(negΔ3 / T(108)) + zero(T)im)
 
-    #C = ((-1+0im)^(2/3), (-1+0im)^(4/3), 1) .* ωp
-    C = (-T(1 / 2) + T(√3 / 2)im, -T(1 / 2) - T(√3 / 2)im, one(T) + zero(T)im) .* ωp
+    Cs = (-T(1 / 2) + (√T(3) / 2)im, -T(1 / 2) - (√T(3) / 2)im, one(T) + zero(T)im) .* ωp
 
-    v = -P .* inv.(T(3) .* C)
+    v = -P .* _complex_inv.(T(3) .* Cs)
 
-    ξ0 = argmax(real, (C .+ v)) - A / T(3)
+    ξ0 = _resolvent_root(A, B, C, _argmax_real((Cs .+ v)...) - A / T(3))
     ξ02 = 2ξ0
 
     predet1 = A2 + ξ02
-    predet2 = (√T(2) * B) * inv(sqrt(ξ0))
-    det1 = sqrt(-(predet1 - predet2))
-    det2 = sqrt(-(predet1 + predet2))
+    predet2 = iszero(B) ? zero(ξ0) : (√T(2) * B) * _complex_inv(_complex_sqrt(ξ0))
+    det1 = _complex_sqrt(-(predet1 - predet2))
+    det2 = _complex_sqrt(-(predet1 + predet2))
 
-    sqrtξ02 = sqrt(ξ02)
+    sqrtξ02 = _complex_sqrt(ξ02)
 
     r1 = (-sqrtξ02 - det1) / 2
     r2 = (-sqrtξ02 + det1) / 2

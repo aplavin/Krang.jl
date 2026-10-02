@@ -29,6 +29,31 @@
         (-6.0 + 0im, 0.0 + 0im, 3.0 + 0im, 3.0 + 0im),
     ) ≈ 0.0 atol = 1e-5
 
+    @testset "radial root ordering: real roots first ($T)" for T in (Float64, Float32)
+        # the closed form yields this pair of real roots as (r1, r4); 256-bit reference roots
+        roots = Krang.get_radial_roots(Kerr(T(0.9)), T(0.001), T(1.0))
+        @test sum(Krang._isreal2, roots) == 2
+        @test collect(real.(roots[1:2])) ≈ [-0.48923632103212117, 0.37090987361003536] rtol = 10eps(T)
+        @test roots[3] ≈ conj(roots[4]) rtol = 100eps(T)
+        @test real(roots[3]) ≈ 0.0591632237110429 rtol = 1e-3
+        @test abs(imag(roots[3])) ≈ 0.031039380134137873 rtol = 1e-3
+    end
+
+    @testset "radial roots near the principal null direction (pole-on screen centre)" begin
+        # R(r) = r⁴ + A r² + B r + C ≈ (r² + a²)² there; the roots must satisfy Vieta's relations
+        # (Σr = 0, Σr_ir_j = A, Σr_ir_jr_k = −B, Πr = C) — an algorithm-independent check.
+        for T in (Float64, Float32), a in (0.5, 0.9), (α, β) in ((1.4901161193847656e-8, 0.0), (1e-6, 0.0), (1e-5, 1e-5), (1e-3, 0.0), (0.0, 0.0))
+            m = Krang.Kerr(T(a)); ηt, λt = η(m, T(α), T(β), zero(T)), λ(m, T(α), zero(T))
+            A, B, C = a^2 - ηt - λt^2, 2 * (ηt + (λt - a)^2), -a^2 * ηt
+            r = Complex{Float64}.(get_radial_roots(m, ηt, λt))
+            @test all(isfinite, r)
+            e2 = sum(r[i] * r[j] for i in 1:4 for j in i+1:4)
+            e3 = sum(r[i] * r[j] * r[k] for i in 1:4 for j in i+1:4 for k in j+1:4)
+            tol = T == Float64 ? 1e-12 : 1e-5
+            @test abs(sum(r)) < tol && abs(e2 - A) < tol && abs(e3 + B) < tol && abs(prod(r) - C) < tol
+        end
+    end
+
     @testset "_isreal2 near-zero roots" begin
         # Schwarzschild r=0 root: ~3e-15 + 3e-15·i, must classify real.
         ηv = η(ssmet, 0.0, 50.0, π/3)
