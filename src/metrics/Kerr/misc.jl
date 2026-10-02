@@ -131,49 +131,62 @@ function R1(α, φ, j)
     return (JacobiElliptic.Pi(-α^2 / denom + epsT, φ, j) - α * f1(α, sin(φ), j)) / denom
 end
 
-# Combined product `(2·r21·√AB / D) · R1(α, φ, j)` for α = S/D (with
-# S = B·r2 + A·r1, D = B·r2 − A·r1, R = 4·A·B·r1·r2 = S² − D²).
-# Rewriting via R1's expansion + the n = S²/R, p1 = √(R/(j·D² + (1−j)·S²))
-# identities gives the equivalent form `(2·r21·√AB) · (S·f1 − D·Π) / R` which
-# is smooth at D → 0, avoiding the catastrophic Float32 cancellation in
-# `B·r2 − A·r1` near the photon sphere. R is computed directly as
-# `4·A·B·r1·r2` (not via `S² − D²`). `√abs` mirrors `p1`'s defensive form.
-@inline function _R1_alpha_combined(A::T, B::T, r1::T, r2::T, r21::T, φ, j) where {T}
+"""
+φ-independent constants of the case-3 combined product `C1 = (2·r21·√AB / D)·R1(S/D, φ, j)` for one horizon
+root, with `S = B·r2 + A·r1`, `D = B·r2 − A·r1`, `R = 4·A·B·r1·r2 = S² − D²` (r1, r2: the real roots measured from
+the horizon root). Via R1's expansion and `n = S²/R`, `p1 = √(R/Q)`, `Q = j·D² + (1−j)·S²`, C1 = 2·r21·√AB·(S·f1 − D·Π)/R,
+which is smooth at D → 0 (no Float32 cancellation in B·r2 − A·r1 near the photon sphere). R is formed directly
+(not as S² − D²). Evaluate with [`_case3_R1_product`](@ref) (R > 0) or [`_case3_R1_product_R0_limit`](@ref) (R ≤ 0),
+given the caller's elliptic integrals at φ.
+"""
+struct Case3R1Product{T}
+    S::T
+    D::T
+    R::T
+    "Π characteristic S²/R"
+    n::T
+    "j·D² + (1−j)·S² = R/p1²"
+    Q::T
+    "√(R/Q), floored at R = 0 (read only for R > 0)"
+    p1::T
+    "2·r21·√AB"
+    prefactor::T
+end
+function Case3R1Product(A::T, B::T, r1::T, r2::T, r21::T, j) where {T}
     AB = A * B
-    sqrtAB = √AB
     S = B * r2 + A * r1
     D = B * r2 - A * r1
     R = 4 * AB * r1 * r2
+    # The `+ eps(T)` is load-bearing: mathematically n = 1 + D²/R > 1, but in Float32 S²/R rounds to exactly 1 — the
+    # Π pole — when D²/R underflows (small D, large R); +eps keeps it on the n > 1 branch, as in Float64.
+    n = S * S / R + eps(T)
+    Q = j * D * D + (one(T) - j) * S * S
+    Case3R1Product(S, D, R, n, Q, √(max(R, zero(T)) / Q), 2 * r21 * √AB)
+end
+
+# R > 0, with tempsinφ = √(1 − j·sin²φ) and Π = Pi(c.n, φ, j). f1 = (p1/2)·log|(p1·t + s)/(p1·t − s)| uses
+# (p1·t + s)² / (p1²·t² − s²) with p1²·t² − s² = (S²·cos²φ − D²)/Q: the direct p1·t − s cancels to 0 in Float32.
+@inline function _case3_R1_product(c::Case3R1Product{T}, sinφ::T, tempsinφ::T, Π::T) where {T}
+    (; S, D, R, Q, p1) = c
+    f1 = (p1 / 2) * log(abs((p1 * tempsinφ + sinφ)^2 * Q / (S * S * (one(T) - sinφ^2) - D * D)))
+    return c.prefactor * (S * f1 - D * Π) / R
+end
+
+# R ≤ 0: removable singularity (n → ∞, Π at its pole; R ∝ the radial potential at the horizon root is ≥ 0, but
+# Float32 can round it to 0 or slightly below). Closed-form limit with ts = tempsinφ/sinφ and the incomplete F, E at φ:
+#   C1 → 2·r21·√AB·[ts/S − (D/S²)·(cosφ·ts − (F − E))].
+@inline function _case3_R1_product_R0_limit(c::Case3R1Product{T}, sinφ::T, cosφ::T, tempsinφ::T, F::T, E::T) where {T}
+    (; S, D) = c
+    ts = tempsinφ / sinφ
+    return c.prefactor * (ts / S - (D / (S * S)) * (cosφ * ts - (F - E)))
+end
+
+@inline function _R1_alpha_combined(A::T, B::T, r1::T, r2::T, r21::T, φ, j) where {T}
+    c = Case3R1Product(A, B, r1, r2, r21, j)
     sinφ = sin(φ)
     tempsinφ = √(one(T) - j * sinφ * sinφ)
-    # Removable singularity at R → 0: there n_α = S²/R → ∞ and Π hits its pole, so the combined
-    # product is a 0/0. R is physically ≥ 0 here (R = 4ABr1r2 ∝ the radial potential at the horizon
-    # root, a perfect square); Float32 catastrophic cancellation can round it to exactly 0 (⇒
-    # Pi(Inf)=NaN) or slightly negative near that locus. Take the closed-form L'Hôpital limit for
-    # R ≤ 0 — with ts = tempsinφ/sinφ and F, E the incomplete elliptic integrals at φ:
-    #   C1 → 2·r21·√AB·[ ts/S − (D/S²)·( cosφ·ts − (F − E) ) ].
-    if R ≤ zero(T)
-        cosφ = cos(φ)
-        Fv = JacobiElliptic.F(φ, j)
-        Ev = JacobiElliptic.E(φ, j)
-        ts = tempsinφ / sinφ
-        return 2 * r21 * sqrtAB * (ts / S - (D / (S * S)) * (cosφ * ts - (Fv - Ev)))
-    end
-    # R > 0: the singular form is accurate (Pi's large-n asymptotic stays finite for any finite
-    # n_α; only n_α = Inf at R = 0 fails, handled above). The `+ eps(T)` on n_α is load-bearing:
-    # mathematically n_α = 1 + D²/R > 1 (S²−D²=R), but R is formed directly, so in F32 S²/R rounds
-    # to *exactly* 1.0 — the Π pole — when D²/R underflows (small D, large R). Pi(1,φ,m) is Inf at
-    # φ=π/2 and wrong-branch for φ>π/2; +eps nudges n_α to the correct n>1⁺ branch (matching F64,
-    # where S²/R stays just above 1). NOT a D=0 / 0·∞ guard — D is bounded away from 0.
-    n_α = S * S / R + eps(T)
-    denom_α = j * D * D + (one(T) - j) * S * S           # == R / p1_α²
-    p1_α = √(R / denom_α)
-    # (p1_α·t + s)/(p1_α·t − s) = (p1_α·t + s)²/(p1_α²·t² − s²); the direct denominator
-    # `p1_α·t − s` cancels to exactly 0 in Float32, whereas the exact identity
-    # `p1_α²·t² − s² = (S²·cos²φ − D²)/denom_α` does not.
-    f1_α = (p1_α / 2) * log(abs((p1_α * tempsinφ + sinφ)^2 * denom_α / (S * S * (one(T) - sinφ^2) - D * D)))
-    Π = JacobiElliptic.Pi(n_α, φ, j)
-    return 2 * r21 * sqrtAB * (S * f1_α - D * Π) / R
+    c.R ≤ zero(T) && return _case3_R1_product_R0_limit(c, sinφ, cos(φ), tempsinφ, JacobiElliptic.F(φ, j), JacobiElliptic.E(φ, j))
+    return _case3_R1_product(c, sinφ, tempsinφ, JacobiElliptic.Pi(c.n, φ, j))
 end
 
 # Case-3 Jacobi modulus k3 = ((A+B)² − r21²)/(4AB). Mathematically ∈ [0, 1], but on the
