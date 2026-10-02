@@ -412,7 +412,59 @@ Radial roots of the ray through the screen point `(α, β)` of an observer at in
 """
 get_radial_roots(metric::Kerr, α, β, θo) = _radial_roots(_radial_coeffs(metric, α, β, θo)...)
 
+# Far from the hole (b = √η ≫ 1) A ≈ −b², C ≈ −a²b², B ≈ 2b², D ≈ 2b⁴, and the resolvent terms P³, Q² ~ A⁶/432
+# overflow Float32 at b ≈ 2700 (Inf − Inf = NaN roots). Above `_roots_scale_limit(T)` (|A| ≈ b² ≳ 2¹⁹ in Float32,
+# never reached in Float64) the quartic is solved for x = r/σ, σ a power of two (exact rescaling of coefficients and
+# roots, throw-free: no `exponent`); below it the roots are bit-identical to the unscaled formula.
+@inline _roots_scale_limit(::Type{T}) where {T} = ldexp(one(T), exponent(floatmax(T)) ÷ 6 - 2)
 function _radial_roots(A::T, B::T, C::T, D::T) where {T}
+    L = _roots_scale_limit(T)
+    # σ = 1 below the limit: x/1 and 1·x are exact, so one call site serves both regimes
+    σ = if abs(A) > L || abs(C) > L^2 || abs(B) > L * √L
+        m = max(abs(A), √abs(C), abs(B)^(T(2) / 3))       # (no `cbrt`: Base.cbrt(::Float32) computes in Float64)
+        ldexp(one(T), unsafe_trunc(Int, log2(m)) ÷ 2)
+    else
+        one(T)
+    end
+    σ2 = σ * σ
+    roots = σ .* _radial_roots_unscaled(A / σ2, B / (σ2 * σ), C / (σ2 * σ2), D / (σ2 * σ2))
+    _vieta_inner_roots(roots, B, C)
+end
+
+# Far from the hole the quartic has a real outer pair r₁ ≈ −b, r₄ ≈ b (b² ≈ η + λ²) and an inner pair r₂, r₃ → r₋, r₊
+# with |r₂|, |r₃| ≪ b. Ferrari forms the inner pair as differences of O(b) terms after a resolvent whose two largest
+# roots are nearly equal: their absolute error grows ~eps·b² (Float32: 1e-3 at b = 1500, the pair misclassified as
+# complex beyond b ≈ 7500; Float64: 2e-8 at b = 1.5e5). The outer pair stays accurate to a few eps relative, and Vieta
+# gives the inner pair from it without cancellation: r₂r₃ = C/(r₁r₄), r₂ + r₃ = −(B + r₂r₃·(r₁ + r₄))/(r₁r₄)
+# (from Σrᵢrⱼrₖ = −B; the cancellation in r₁ + r₄ costs eps·b·|r₂r₃|, negligible next to |B| ~ 2b²).
+# Used when the outer pair dominates the inner one by 16×, where the Vieta pair is accurate to O(eps) relative.
+@inline function _vieta_inner_roots(roots::NTuple{4,Complex{T}}, B::T, C::T) where {T}
+    r1, r2, r3, r4 = roots
+    # outer pair: smallest and largest real part
+    lo = _argmin_real(r1, r2, r3, r4)
+    hi = _argmax_real(_argmax_real(r1, r2, r3), r4, r4)
+    rlo, rhi = real(lo), real(hi)
+    (_isreal2(lo) && _isreal2(hi) && rlo < zero(T) < rhi) || return roots
+    P = rlo * rhi
+    q = C / P
+    h = -(B + q * (rlo + rhi)) / (2P)        # (r₂ + r₃)/2
+    disc = h * h - q
+    (abs(h) + √abs(disc)) * 16 < min(-rlo, rhi) || return roots
+    if disc ≥ zero(T)
+        x1 = h + copysign(√disc, h)          # larger-magnitude inner root
+        x2 = iszero(x1) ? zero(T) : q / x1
+        x_lo, x_hi = minmax(x1, x2)
+        (complex(rlo), complex(x_lo), complex(x_hi), complex(rhi))
+    else
+        w = √(-disc)
+        (complex(rlo), complex(rhi), complex(h, w), complex(h, -w))
+    end
+end
+@inline _argmin_real(x1, x2, x3, x4) = let a = real(x1) <= real(x2) ? x1 : x2, b = real(x3) <= real(x4) ? x3 : x4
+    real(a) <= real(b) ? a : b
+end
+
+function _radial_roots_unscaled(A::T, B::T, C::T, D::T) where {T}
     A2 = A + A
 
     P = -A^2 / T(12) - C

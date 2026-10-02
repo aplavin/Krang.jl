@@ -85,6 +85,22 @@
         @test abs(imag(r[3])) ≈ 0.20210489368406004 rtol = 4eps(1f0)
     end
 
+    @testset "radial roots far from the hole (b up to 1e6)" begin
+        # Outer pair ≈ ±b, inner pair → r₋, r₊. Float32 Ferrari overflowed (NaN) beyond b ≈ 2700 and lost the inner pair
+        # (absolute error ~eps·b², misclassified as complex beyond b ≈ 7500); Float64 inner roots erred by 2e-8 at
+        # b = 1.5e5. Reference: the same quartic (coefficients from the T-rounded screen point) in 256-bit BigFloat.
+        for T in (Float32, Float64), b in (150, 1500, 5000, 15000, 150000, 1_500_000), (α, θo) in ((0, 0), (0.3b, 0.3), (0.9b, 1.5))
+            m = Krang.Kerr(T(0.5))
+            r = get_radial_roots(m, T(α), T(-b), T(θo))
+            rB = setprecision(256) do
+                get_radial_roots(Krang.Kerr(BigFloat(T(0.5))), BigFloat(T(α)), BigFloat(T(-b)), BigFloat(T(θo)))
+            end
+            @test sum(Krang._isreal2, r) == 4
+            @test issorted(real.(r))
+            @test maximum(i -> abs(real(r[i]) - real(rB[i])) / abs(real(rB[i])), 1:4) < 8eps(T)   # measured ≤ 1.8 eps
+        end
+    end
+
     @testset "_isreal2 near-zero roots" begin
         # Schwarzschild r=0 root: ~3e-15 + 3e-15·i, must classify real.
         ηv = η(ssmet, 0.0, 50.0, π/3)
