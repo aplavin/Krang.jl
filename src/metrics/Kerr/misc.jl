@@ -184,20 +184,6 @@ end
 @inline _case3_modulus(A::T, B::T, r21::T) where {T} =
     min(((A + B)^2 - r21^2) / (4 * A * B), prevfloat(one(T)))
 
-# Accurate Jacobi cn/sn/sc for the radial inversions (_rs_case*) and the fast-path Jacobi init near unit
-# modulus. JacobiElliptic's default (Carlson) computes these via cos/sin(am); `am` switches to the A&S
-# 16.15.4 small-u asymptotic when 1-m < √eps(T). In Float32 that threshold (≈3.4e-4) is reached at the
-# photon ring (m≈1), where the asymptotic is invalid for the moderate argument (u~10) hit at large r →
-# cn/sn off by ~0.01-0.05, which the rs = num/den inversion amplifies (den→0) into a 30-60% radius error.
-# Fukushima folds correctly; the guard — Carlson's own _am branch condition — keeps the common small-m
-# path, and all of Float64, on Carlson and bit-identical.
-@inline _cn_acc(u::T, m::T) where {T} =
-    (one(T) - m) < sqrt(eps(T)) ? JacobiElliptic.cn(JacobiElliptic.Fukushima(), u, m) : JacobiElliptic.cn(u, m)
-@inline _sn_acc(u::T, m::T) where {T} =
-    (one(T) - m) < sqrt(eps(T)) ? JacobiElliptic.sn(JacobiElliptic.Fukushima(), u, m) : JacobiElliptic.sn(u, m)
-@inline _sc_acc(u::T, m::T) where {T} =
-    (one(T) - m) < sqrt(eps(T)) ? JacobiElliptic.sc(JacobiElliptic.Fukushima(), u, m) : JacobiElliptic.sc(u, m)
-
 """
 φ-independent constants of the case-2 horizon-pole integral `Ip = ∫dr/((r − rh)·√R)` for one horizon root `rh`
 (r₊ or r₋), in a split without the `1/(rh − r3)` halves. The B-equations have `Ip = Ip_o − Ip_s` with
@@ -1837,7 +1823,7 @@ end
     if τ > 2fo
         return err_return
     end
-    sn = r41 * _sn_acc(X2, k)^2
+    sn = r41 * JacobiElliptic.sn(X2, k)^2
     return (r31 * r4 - r3 * sn) / (r31 - sn), X2 > zero(T), true
 end
 
@@ -1862,7 +1848,7 @@ end
     if X3 < zero(T)
         return err_return
     end
-    cn = _cn_acc(X3, k)
+    cn = JacobiElliptic.cn(X3, k)
     num = -A * r1 + B * r2 + (A * r1 + B * r2) * cn
     den = -A + B + (A + B) * cn
 
@@ -1890,7 +1876,7 @@ end
     τ > (fo - Ir_s) && return (T(Inf), false, false)
 
     X4 = (C + D) / T(2) * (fo - τ)
-    sc = _sc_acc(X4, k4)
+    sc = JacobiElliptic.sc(X4, k4)
     num = go - sc
     den = 1 + go * sc
 
@@ -1939,13 +1925,6 @@ end
     d_up, ad_um = Δ >= zero(Δ) ? ((D + Δ) / (2a2), 2a2 * Pβ / (D + Δ)) : (2Pβ / (D - Δ), (D - Δ) / 2)
     one_m_um_a2 = a2 * s2 + ad_um
     (up = min(c2 + d_up, one(c2)), um_a2 = a2 * c2 - ad_um, one_m_up = λ^2 / one_m_um_a2, D, one_m_um_a2, d_up, ad_um)
-end
-
-# (sn, cn, dn)(u|m); sn, cn fold accurately near unit modulus (see `_sn_acc`), dn from Pythagoras.
-@inline function _jacobi_sncndn(u::T, m::T) where {T}
-    sn = _sn_acc(u, m)
-    cn = _cn_acc(u, m)
-    sn, cn, √max(one(T) - m * sn * sn, zero(T))
 end
 
 # Principal-branch (|w| ≤ K) integrals at the Jacobi state (sn, cn², dn²) of w, Carlson form: (w = F(am w|k), Pϕ, Pt).
@@ -2078,7 +2057,7 @@ end
 (`NoEmissionTime()`: `Gt` is NaN). `|j|` counts the pole passages.
 """
 @inline function _θ_at(tm::ThetaMotion{T}, τ::T, mode::EmissionTimeMode) where {T}
-    sn, cn, dn = _jacobi_sncndn(_θ_w(tm, τ), tm.k)
+    sn, cn, dn = JacobiElliptic.ellipj(_θ_w(tm, τ), tm.k)
     Gϕ, Gt, j = _θ_G_τ(tm, τ, sn, cn, dn, mode)
     _θ_cos(tm, sn, dn), _θ_νθ(tm, sn, cn), Gϕ, Gt, j
 end

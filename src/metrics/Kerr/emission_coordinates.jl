@@ -91,7 +91,7 @@ half-orbit, and the image labels for which `Gθ(pix, θs, isindir, n)` is τ.
 """
 @inline function emission_inclination(pix::AbstractPixel, τ::T) where {T}
     tm = θ_motion(pix)
-    sn, cn, dn = _jacobi_sncndn(_θ_w(tm, τ), tm.k)
+    sn, cn, dn = JacobiElliptic.ellipj(_θ_w(tm, τ), tm.k)
     cosθs = clamp(_θ_cos(tm, sn, dn), -one(T), one(T))
     # turning points passed: one per w-interval [lK, (l+1)K] (vortical) or [(2l−1)K, (2l+1)K] (ordinary)
     x = (tm.τo + tm.σ * τ) / tm.τhat
@@ -228,6 +228,6 @@ end
 
 function θs(metric::Kerr, α, β, θo, τ)
     tm = θ_motion(metric, θo, α, β)
-    sn, _, dn = _jacobi_sncndn(_θ_w(tm, τ), tm.k)
+    sn, _, dn = JacobiElliptic.ellipj(_θ_w(tm, τ), tm.k)
     return acos(clamp(_θ_cos(tm, sn, dn), -one(sn), one(sn)))
 end
