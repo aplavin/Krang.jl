@@ -280,6 +280,54 @@
         # Float32 at exactly R = 0 (the regime where the bug bites) is finite.
         @test isfinite(Krang._R1_alpha_combined(2.0f0, 3.0f0, 1.0f0, 0.0f0, 5.0f0, 1.0f0, 0.5f0))
     end
+    @testset "Case 3 _case3_R1_product: removable singularity at cosφ = D/S" begin
+        # S·f1 and D·Π(n > 1) each have a log pole at cosφ = D/S that cancels in C1. Evaluated apart, the error grew as
+        # eps/|cosφ − D/S| (F32: O(1) within a few ulp; F64: Inf at the point, atanh(±1)). Inputs: a = 0.94, pole-on
+        # pixel (α, β) = (2, −0.5) at θo = 0.5°, both horizon roots (r1, r2 measured from r±); the αp point lies inside
+        # that ray's φ range. References: 2·r21·√AB·PV∫₀^φ dθ/((D + S·cosθ)·√(1 − j·sin²θ)) by 256-bit QuadGK (pole
+        # subtracted analytically) at φ = acos(big(cosφ)), cosφ = D/S ± k ulp, k ∈ (-64, -8, -2, -1, 0, 1, 2, 8, 64).
+        # Error is measured against S (the scale of S·f1 and D·Π): the αp C1 is itself a ~1 % residue of them.
+        ks = (-64, -8, -2, -1, 0, 1, 2, 8, 64)
+        nudge(x, k) = k ≥ 0 ? foldl((y, _) -> nextfloat(y), 1:k; init = x) : foldl((y, _) -> prevfloat(y), 1:-k; init = x)
+        function C1_at(A, B, r1, r2, r21, j, k)
+            c = Krang.Case3R1Product(A, B, r1, r2, r21, j)
+            T = typeof(A)
+            cosφ = nudge(c.D / c.S, k)
+            φ = acos(cosφ)
+            sinφ = √(one(T) - cosφ * cosφ)
+            FmΠn1 = Krang.JacobiElliptic.F(φ, j) - Krang.JacobiElliptic.Pi(c.n1, φ, j)
+            return Krang._case3_R1_product(c, sinφ, cosφ, √(one(T) - j * sinφ * sinφ), FmΠn1), c.S
+        end
+        cases = (
+            (Float32, 1e-6, (A = 1.5263046f0, B = 3.8305192f0, r21 = 2.9081898f0, j = 0.86538357f0), (
+                ((3.856348f0, 0.948158f0), (-0.11323402158134285, -0.11322776048192694, -0.1132270896489234,
+                    -0.11322697784340544, -0.11322686603788251, -0.11322675423235462, -0.11322664242682177,
+                    -0.11322597159352041, -0.11321971047409059)),
+                ((3.1739988f0, 0.26580906f0), (-5.539588000110879, -5.539576587008669, -5.539575364174591,
+                    -5.539575160368879, -5.5395749565631585, -5.539574752757429, -5.53957454895169,
+                    -5.539573326117065, -5.539561912978047)))),
+            (Float64, 5e-15, (A = 1.526304951881864, B = 3.8305191274448536, r21 = 2.908189570624993, j = 0.8653834813600276), (
+                ((3.8563477507353165, 0.9481581801103234), (-0.11322517861913353, -0.11322517861912187,
+                    -0.11322517861912063, -0.11322517861912042, -0.11322517861912021, -0.11322517861912,
+                    -0.11322517861911979, -0.11322517861911854, -0.11322517861910687)),
+                ((3.1739988663660372, 0.26580929574104406), (-5.539570027044953, -5.539570027044932,
+                    -5.53957002704493, -5.539570027044929, -5.539570027044929, -5.539570027044929,
+                    -5.539570027044928, -5.539570027044927, -5.539570027044905)))),
+        )
+        for (T, tol, (; A, B, r21, j), roots) in cases, ((r1, r2), refs) in roots, (k, ref) in zip(ks, refs)
+            v, S = C1_at(A, B, r1, r2, r21, j, k)
+            @test v isa T
+            @test isfinite(v)
+            @test abs(v - ref) ≤ tol * S
+        end
+        # _R1_alpha_combined (the same product with F − Π(n1) from φ) at generic φ, F64, same reference
+        A, B, r21, j = 1.526304951881864, 3.8305191274448536, 2.908189570624993, 0.8653834813600276
+        for ((r1, r2), refs) in (((3.8563477507353165, 0.9481581801103234), (0.6005730044174139, 3.2015495180936524, -2.4920586237228686)),
+                                 ((3.1739988663660372, 0.26580929574104406), (2.198241352944491, 7.625552097103054, -6.03207935505157))),
+            (φ, ref) in zip((0.3, 1.0, 2.5), refs)
+            @test Krang._R1_alpha_combined(A, B, r1, r2, r21, φ, j) ≈ ref rtol = 2e-15
+        end
+    end
     @testset "θ-potential up = Δθ+√(Δθ²+η/a²): F32 catastrophic cancellation (Δθ<0)" begin
         # Near-equatorial geodesic at low spin: |Δθ| ≫ √(η/a²), so the upper root up = Δθ + disc
         # catastrophically cancels. In F32 up rounds to exactly 0 ⇒ k = up/um = 0, tempfac ∝ up = 0,

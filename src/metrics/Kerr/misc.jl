@@ -145,6 +145,10 @@ struct Case3R1Product{T}
     R::T
     "Π characteristic S²/R"
     n::T
+    "j/n: characteristic of the regular Π(n1) in Π(n) = T − Π(n1) + F (n > 1)"
+    n1::T
+    "Jacobi parameter j"
+    j::T
     "j·D² + (1−j)·S² = R/p1²"
     Q::T
     "√(R/Q), floored at R = 0 (read only for R > 0)"
@@ -161,15 +165,22 @@ function Case3R1Product(A::T, B::T, r1::T, r2::T, r21::T, j) where {T}
     # Π pole — when D²/R underflows (small D, large R); +eps keeps it on the n > 1 branch, as in Float64.
     n = S * S / R + eps(T)
     Q = j * D * D + (one(T) - j) * S * S
-    Case3R1Product(S, D, R, n, Q, √(max(R, zero(T)) / Q), 2 * r21 * √AB)
+    Case3R1Product(S, D, R, n, j / n, T(j), Q, √(max(R, zero(T)) / Q), 2 * r21 * √AB)
 end
 
-# R > 0, with tempsinφ = √(1 − j·sin²φ) and Π = Pi(c.n, φ, j). f1 = (p1/2)·log|(p1·t + s)/(p1·t − s)| uses
-# (p1·t + s)² / (p1²·t² − s²) with p1²·t² − s² = (S²·cos²φ − D²)/Q: the direct p1·t − s cancels to 0 in Float32.
-@inline function _case3_R1_product(c::Case3R1Product{T}, sinφ::T, tempsinφ::T, Π::T) where {T}
-    (; S, D, R, Q, p1) = c
-    f1 = (p1 / 2) * log(abs((p1 * tempsinφ + sinφ)^2 * Q / (S * S * (one(T) - sinφ^2) - D * D)))
-    return c.prefactor * (S * f1 - D * Π) / R
+# R > 0, with tempsinφ = Δ = √(1 − j·sin²φ) and FmΠn1 = F(φ, j) − Pi(c.n1, φ, j). Since n > 1, Π = Pi(n, φ, j) =
+# T − Pi(n1, φ, j) + F with T = atanh(q·tanφ/Δ)/q, q² = (n − 1)(n − j)/n. Both f1 = (p1/2)·log|(p1·Δ + s)/(p1·Δ − s)|
+# and T have a log pole at cosφ = D/S (n·sin²φ = 1) that cancels in S·f1 − D·T (S·p1 = |D|/q); evaluated apart, each
+# log carries an O(eps/|cosφ − D/S|) error and T reaches atanh(±1) = ±Inf. In one log, with the common factor 1 − n·s²
+# divided out exactly (p1²Δ² − s² = p1²(1 − n s²), c²Δ² − q²s² = (1 − n s²)(1 − n1 s²), 1 − n1 s² = Δ² + j·u²):
+#   S·f1 − D·T = (S·p1/2)·log[(p1·Δ + s)²·(Δ² + j·u²) / (p1·cosφ·Δ + u)²],   u = (D/S)·s.
+# Each factor is a sum of non-negative terms except p1·cosφ·Δ + u, which vanishes only at cosφ = −D/S: the integrand's
+# pole at the horizon root itself.
+@inline function _case3_R1_product(c::Case3R1Product{T}, sinφ::T, cosφ::T, tempsinφ::T, FmΠn1::T) where {T}
+    (; S, D, R, p1, j) = c
+    u = (D / S) * sinφ
+    Λ = log((p1 * tempsinφ + sinφ)^2 * muladd(j * u, u, tempsinφ * tempsinφ) / muladd(p1 * cosφ, tempsinφ, u)^2)
+    return c.prefactor * ((S * p1 / 2) * Λ - D * FmΠn1) / R
 end
 
 # R ≤ 0: removable singularity (n → ∞, Π at its pole; R ∝ the radial potential at the horizon root is ≥ 0, but
@@ -186,7 +197,7 @@ end
     sinφ = sin(φ)
     tempsinφ = √(one(T) - j * sinφ * sinφ)
     c.R ≤ zero(T) && return _case3_R1_product_R0_limit(c, sinφ, cos(φ), tempsinφ, JacobiElliptic.F(φ, j), JacobiElliptic.E(φ, j))
-    return _case3_R1_product(c, sinφ, tempsinφ, JacobiElliptic.Pi(c.n, φ, j))
+    return _case3_R1_product(c, sinφ, cos(φ), tempsinφ, JacobiElliptic.F(φ, j) - JacobiElliptic.Pi(c.n1, φ, j))
 end
 
 # Case-3 Jacobi modulus k3 = ((A+B)² − r21²)/(4AB). Mathematically ∈ [0, 1], but on the
