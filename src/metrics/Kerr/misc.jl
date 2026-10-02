@@ -1344,22 +1344,69 @@ end
     )# + (logdiv + lineardiv)
 end
 
-@inline function radial_inf_integrals(met::Kerr{T}, roots::NTuple{4}) where {T}
+"""
+    radial_inf_integrals(met, roots) -> (I1, I2, Ip, Im)
+
+Radial antiderivatives at the observer (r → ∞) minus their I0 terms. The two halves are available separately:
+[`radial_inf_integrals_I12`](@ref) (`I1, I2`: emission time only) and [`radial_inf_integrals_Ipm`](@ref) (`Ip, Im`:
+azimuth and time).
+"""
+@inline radial_inf_integrals(met::Kerr, roots::NTuple{4}) =
+    (radial_inf_integrals_I12(met, roots)..., radial_inf_integrals_Ipm(met, roots)...)
+
+"""
+    radial_inf_integrals_I12(met, roots) -> (I1, I2)
+
+`I1`, `I2` halves of [`radial_inf_integrals`](@ref).
+"""
+@inline function radial_inf_integrals_I12(met::Kerr, roots::NTuple{4})
     numreals = sum(_isreal2.(roots))
-    if numreals == 4
-        I1, I2, Ip, Im = Krang.radial_inf_integrals_case2(met, roots)
-    elseif numreals == 2
-        I1, I2, Ip, Im = Krang.radial_inf_integrals_case3(met, roots)
-    else
-        I1, I2, Ip, Im = Krang.radial_inf_integrals_case4(met, roots)
-    end
-    return I1, I2, Ip, Im
+    numreals == 4 ? radial_inf_integrals_I12_case2(met, roots) :
+    numreals == 2 ? radial_inf_integrals_I12_case3(met, roots) :
+                    radial_inf_integrals_I12_case4(met, roots)
+end
+
+"""
+    radial_inf_integrals_Ipm(met, roots) -> (Ip, Im)
+
+`Ip`, `Im` (horizon-pole) halves of [`radial_inf_integrals`](@ref).
+"""
+@inline function radial_inf_integrals_Ipm(met::Kerr, roots::NTuple{4})
+    numreals = sum(_isreal2.(roots))
+    numreals == 4 ? radial_inf_integrals_Ipm_case2(met, roots) :
+    numreals == 2 ? radial_inf_integrals_Ipm_case3(met, roots) :
+                    radial_inf_integrals_Ipm_case4(met, roots)
 end
 
 """
 Returns the radial integrals for the case where there are four real roots in the radial potential, with roots outside the horizon.
 """
-@inline function radial_inf_integrals_case2(metric::Kerr{T}, roots::NTuple{4}) where {T}
+@inline radial_inf_integrals_case2(metric::Kerr, roots::NTuple{4}) =
+    (radial_inf_integrals_I12_case2(metric, roots)..., radial_inf_integrals_Ipm_case2(metric, roots)...)
+
+@inline function radial_inf_integrals_I12_case2(metric::Kerr{T}, roots::NTuple{4}) where {T}
+    roots = real.(roots)
+    _, _, r3, r4 = roots
+    _, r31, r32, r41, r42, _ = _get_root_diffs(roots...)
+    r43 = r4 - r3
+
+    k = r32 * r41 / (r31 * r42)
+    x2_o = √abs(r31 / r41)
+
+    coef = 2 / √(r31 * r42)
+    n = abs(r41 / r31)
+    E_o = √(r31 * r42) * JacobiElliptic.E(asin(x2_o), k)
+
+    #equation B37
+    I1o_m_I0_terms =
+        log(16 / (r31 + r42)^2) / 2 + r43 * (coef * regularized_Pi(n, asin(inv(√n)), k))
+    #equation B38
+    I2o_m_I0_terms = r3 - E_o# asymptotic Divergent piece is not included
+
+    return I1o_m_I0_terms, I2o_m_I0_terms
+end
+
+@inline function radial_inf_integrals_Ipm_case2(metric::Kerr{T}, roots::NTuple{4}) where {T}
     roots = real.(roots)
     _, _, r3, r4 = roots
     _, r31, r32, r41, r42, _ = _get_root_diffs(roots...)
@@ -1379,16 +1426,6 @@ Returns the radial integrals for the case where there are four real roots in the
     k = r32 * r41 / (r31 * r42)
     x2_o = √abs(r31 / r41)
 
-    coef = 2 / √(r31 * r42)
-    n = abs(r41 / r31)
-    E_o = √(r31 * r42) * JacobiElliptic.E(asin(x2_o), k)
-
-    #equation B37
-    I1o_m_I0_terms =
-        log(16 / (r31 + r42)^2) / 2 + r43 * (coef * regularized_Pi(n, asin(inv(√n)), k))
-    #equation B38
-    I2o_m_I0_terms = r3 - E_o# asymptotic Divergent piece is not included
-
     coef_p = 2 / √(r31 * r42) * r43 / (rp3 * rp4)
     coef_m = 2 / √(r31 * r42) * r43 / (rm3 * rm4)
 
@@ -1401,17 +1438,44 @@ Returns the radial integrals for the case where there are four real roots in the
     end
     Imo_m_I0_terms = -coef_m * JacobiElliptic.Pi(arg, asin(x2_o), k)
 
-    return I1o_m_I0_terms, I2o_m_I0_terms, Ipo_m_I0_terms, Imo_m_I0_terms
-
+    return Ipo_m_I0_terms, Imo_m_I0_terms
 end
 
 """
 Returns the radial integrals for the case where there are two real roots in the radial potential
 """
-@inline function radial_inf_integrals_case3(metric::Kerr{T}, roots::NTuple{4}) where {T}
-    r1, r2, _, _ = roots
-    r21, r31, r32, r41, r42, _ = _get_root_diffs(roots...)
+@inline radial_inf_integrals_case3(metric::Kerr, roots::NTuple{4}) =
+    (radial_inf_integrals_I12_case3(metric, roots)..., radial_inf_integrals_Ipm_case3(metric, roots)...)
 
+# (A, B, A², B², k3, φ_o) of the case-3 observer integrals, shared by both halves.
+@inline function _case3_inf_geometry(roots::NTuple{4})
+    r21, r31, r32, _, _, _ = _get_root_diffs(roots...)
+    A2 = abs2(r32)
+    B2 = abs2(r31)
+    A, B = √A2, √B2
+    (; A, B, A2, B2, k3 = _case3_modulus(A, B, real(r21)), φ_o = acos((A - B) / (A + B)))
+end
+
+@inline function radial_inf_integrals_I12_case3(metric::Kerr{T}, roots::NTuple{4}) where {T}
+    r1, r2, _, _ = roots
+    r21 = r2 - r1
+    r1, r2, r21 = real.((r1, r2, r21))
+    (; A, B, A2, B2, k3, φ_o) = _case3_inf_geometry(roots)
+
+    αo = (B + A) / (B - A)
+    Π1_o = 2 * r21 * √real(A * B) / (B2 - A2) * regularized_R1(αo, φ_o, k3)
+    Π2_o = ((2 * r21 * √(A * B) / (B2 - A2))^2) * regularized_R2(αo, φ_o, k3)
+
+    I1o_m_I0_terms = Π1_o + log(16 * r21^2 / ((A2 - B2)^2 + 4 * A * B * r21^2)) / 2
+    # Removed linear divergence
+    I2o_m_I0_terms = -√(A * B) * Π2_o + (B * r2 + A * r1) / (A + B)
+
+    return I1o_m_I0_terms, I2o_m_I0_terms
+end
+
+@inline function radial_inf_integrals_Ipm_case3(metric::Kerr{T}, roots::NTuple{4}) where {T}
+    r1, r2, _, _ = roots
+    r21 = r2 - r1
     r1, r2, r21 = real.((r1, r2, r21))
     a = metric.spin
     a2 = a * a
@@ -1421,39 +1485,26 @@ Returns the radial integrals for the case where there are two real roots in the 
     rp2 = rp - r2
     rm1 = rm - r1
     rm2 = rm - r2
-
-    A2 = abs2(r32)
-    B2 = abs2(r31)
-    A, B = √A2, √B2
-    k3 = _case3_modulus(A, B, r21)
-
-    αo = (B + A) / (B - A)
-
-    φ_o = acos((A - B) / (A + B))
-    Π1_o = 2 * r21 * √real(A * B) / (B2 - A2) * regularized_R1(αo, φ_o, k3)
-    Π2_o = ((2 * r21 * √(A * B) / (B2 - A2))^2) * regularized_R2(αo, φ_o, k3)
+    (; A, B, k3, φ_o) = _case3_inf_geometry(roots)
 
     C1p_o = _R1_alpha_combined(A, B, rp1, rp2, r21, φ_o, k3)
     C1m_o = _R1_alpha_combined(A, B, rm1, rm2, r21, φ_o, k3)
 
-    I1o_m_I0_terms = Π1_o + log(16 * r21^2 / ((A2 - B2)^2 + 4 * A * B * r21^2)) / 2
-    # Removed linear divergence
-    I2o_m_I0_terms = -√(A * B) * Π2_o + (B * r2 + A * r1) / (A + B)
     Ipo_m_I0_terms = -inv(B * rp2 + A * rp1) * C1p_o
     Imo_m_I0_terms = -inv(B * rm2 + A * rm1) * C1m_o
 
-    return I1o_m_I0_terms, I2o_m_I0_terms, Ipo_m_I0_terms, Imo_m_I0_terms
+    return Ipo_m_I0_terms, Imo_m_I0_terms
 end
 
 """
 Returns the radial integrals for the case where there are no real roots in the radial potential
 """
-@inline function radial_inf_integrals_case4(metric::Kerr{T}, roots::NTuple{4}) where {T}
-    _, r2, _, r4 = roots
-    a2 = metric.spin^2
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+@inline radial_inf_integrals_case4(metric::Kerr, roots::NTuple{4}) =
+    (radial_inf_integrals_I12_case4(metric, roots)..., radial_inf_integrals_Ipm_case4(metric, roots)...)
 
+# (a2, b1, C, D, k4, go) of the two complex-conjugate root pairs, shared by both halves.
+@inline function _case4_inf_geometry(roots::NTuple{4}, ::Type{T}) where {T}
+    _, r2, _, r4 = roots
     a1 = abs(imag(r4))
     a2 = abs(imag(r2))
     b1 = real(r4)
@@ -1461,16 +1512,13 @@ Returns the radial integrals for the case where there are no real roots in the r
     C = sqrt((a1-a2)^2 + (b1-b2)^2)
     D = sqrt((a1+a2)^2 + (b1-b2)^2)
     k4 = 4C * D / (C + D)^2
-
-    x4_p = (rp + b1) / a2
-    x4_m = (rm + b1) / a2
-
     go = √max((4a2^2 - (C - D)^2) / ((C + D)^2 - T(4) * a2^2), zero(T))
-    gp = (go * x4_p - 1) / (go + x4_p)
-    gm = (go * x4_m - 1) / (go + x4_m)
+    (; a2, b1, C, D, k4, go)
+end
 
-    S1p_o = S1(gp, T(π / 2) + atan(go), k4)
-    S1m_o = S1(gm, T(π / 2) + atan(go), k4)
+@inline function radial_inf_integrals_I12_case4(metric::Kerr{T}, roots::NTuple{4}) where {T}
+    (; a2, b1, C, D, k4, go) = _case4_inf_geometry(roots, T)
+
     Π1_o = 2 / (C + D) * (a2 / go * (1 + go^2)) * regularizedS1(go, T(π / 2) + atan(go), k4) # Divergence is removed, will be added back in the end
     Π2_o =
         2 / (C + D) * (a2 / go * (1 + go^2))^2 * regularizedS2(go, T(π / 2) + atan(go), k4) # Divergence is removed, will be added back in the end
@@ -1489,6 +1537,24 @@ Returns the radial integrals for the case where there are no real roots in the r
                 2 * a2 * (C + D) * (-(C - D)^2 + 2 * b1 * (C + D) * go)
             ) / (4 * a2 * (4 * a2^2 - (C + D)^2) * go)
         )
+
+    return I1o_m_I0_terms, I2o_m_I0_terms
+end
+
+@inline function radial_inf_integrals_Ipm_case4(metric::Kerr{T}, roots::NTuple{4}) where {T}
+    spin2 = metric.spin^2
+    rp = 1 + √(1 - spin2)
+    rm = 1 - √(1 - spin2)
+    (; a2, b1, C, D, k4, go) = _case4_inf_geometry(roots, T)
+
+    x4_p = (rp + b1) / a2
+    x4_m = (rm + b1) / a2
+    gp = (go * x4_p - 1) / (go + x4_p)
+    gm = (go * x4_m - 1) / (go + x4_m)
+
+    S1p_o = S1(gp, T(π / 2) + atan(go), k4)
+    S1m_o = S1(gm, T(π / 2) + atan(go), k4)
+
     Ipo_m_I0_terms =
         go / (a2 * (1 - go * x4_p)) *
         (-2 / (C + D) * ((1 + go^2) / (go * (go + x4_p))) * S1p_o)
@@ -1496,7 +1562,7 @@ Returns the radial integrals for the case where there are no real roots in the r
         go / (a2 * (1 - go * x4_m)) *
         (-2 / (C + D) * ((1 + go^2) / (go * (go + x4_m))) * S1m_o)
 
-    return I1o_m_I0_terms, I2o_m_I0_terms, Ipo_m_I0_terms, Imo_m_I0_terms
+    return Ipo_m_I0_terms, Imo_m_I0_terms
 end
 
 @inline function radial_w_I0_terms_integrals(
