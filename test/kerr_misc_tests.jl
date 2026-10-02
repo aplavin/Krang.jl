@@ -64,6 +64,10 @@
             r = sort(collect(Complex{Float64}.(get_radial_roots(Krang.Kerr(a), α, β, θo))), by = imag)
             @test maximum(abs, r .- expected) < rtol * maximum(abs, expected)
         end
+        # screen centre, θo = 1°: ξ₀ just below the refinement switch; 512-bit reference
+        x, y1, y2 = 0.006170298743179466, 0.49379103179185746, 0.5061328041853047
+        r = get_radial_roots(Krang.Kerr(0.5), 0.0, 0.0, deg2rad(1.0))
+        @test maximum(z -> minimum(abs, r .- z), (-x - y1 * im, -x + y1 * im, x - y2 * im, x + y2 * im)) < 1e-14
         # away from it: same roots as from η, λ
         for T in (Float32, Float64), (a, α, β, θo) in ((0.9, 5.0, 5.0, π / 4), (0.5, -3.0, 0.5, 1.2), (0.01, 0.2, -7.0, 0.1))
             m = Krang.Kerr(T(a))

@@ -363,9 +363,10 @@ end
 # Largest root ξ₀ ≥ 0 of the Ferrari resolvent f(ξ) = 8ξ³ + 8Aξ² + Dξ − B², D = 2A² − 8C (f(0) = −B²), given the
 # cubic-formula value ξc. Near a double root at ξ = 0 (R(r) ≈ (r² + A/2)², the principal null direction) the cubic
 # formula resolves ξ₀ only to ~√eps·A and B/√ξ₀ becomes 0/0. There the small-ξ quadratic 8Aξ² + Dξ − B² = 0 is well
-# conditioned; two Newton steps on the full cubic polish it.
+# conditioned; two Newton steps on the full cubic polish it. The switch at eps^(1/6)·A is where the cubic formula's
+# error (with B, D from the screen point) exceeds the polished root's.
 @inline function _resolvent_root(A::T, B::T, D::T, ξc::Complex{T}) where {T}
-    (A > zero(T) && real(ξc) < eps(T)^(one(T) / 4) * A) || return ξc
+    (A > zero(T) && real(ξc) < eps(T)^(one(T) / 6) * A) || return ξc
     s = √(D^2 + 32A * B^2)
     ξ = D > zero(T) ? 2B^2 / (D + s) : (s - D) / (16A)
     for _ in 1:2
