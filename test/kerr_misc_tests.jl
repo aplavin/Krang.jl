@@ -328,6 +328,27 @@
             @test Krang._R1_alpha_combined(A, B, r1, r2, r21, φ, j) ≈ ref rtol = 2e-15
         end
     end
+    @testset "Float32 case-3 degenerate pixels: finite inf integrals" begin
+        # Screen points (spin, θo, α, β) of three F32 SynchrayGR pixels that rendered 0 before the case-3 fixes.
+        # Computed once with SynchrayGR 88a54f4 `_pixel_geometry` (CameraOrtho, BH at the origin, rg = 1) from
+        # (viewing angle, spin, screen uv): (40°, 0.0999, (−5.126582, −0.18987341)), (15°, 0.0999,
+        # (−4.1489363, −0.31914893)), (30°, 0.027813217461255084, (−1.7872341, −4.8510637)).
+        # 1, 2: R_m = 4·A·B·r1·r2 at the F32 underflow boundary (R ≤ 0 removable singularity, Im_∞ was NaN);
+        # 3: photon-sphere separatrix, F32 rounds k_r above 1 (total Mino time was negative, inf integrals NaN).
+        for (a, θo, α, β) in ((0.0999f0, 0.6981315f0, -0.18987344f0, 5.1265826f0),
+                              (0.0999f0, 0.26179898f0, -0.31914896f0, 4.1489367f0),
+                              (0.027813217f0, 0.5235988f0, -4.8510637f0, 1.7872341f0))
+            met = Krang.Kerr(a)
+            roots = Krang.get_radial_roots(met, α, β, θo)
+            λ = Krang.λ(met, α, θo)
+            @test count(Krang._isreal2, roots) == 2
+            @test all(isfinite, Krang.radial_inf_integrals_Ipm_case3(met, roots))
+            @test all(isfinite, Krang.radial_inf_integrals_case3(met, roots))
+            @test Krang.total_mino_time(met, roots) > 0
+            @test isfinite(Krang.Iϕ_inf_case3(met, roots, λ))
+            @test isfinite(Krang.It_inf_case3(met, roots, λ))
+        end
+    end
     @testset "θ-potential up = Δθ+√(Δθ²+η/a²): F32 catastrophic cancellation (Δθ<0)" begin
         # Near-equatorial geodesic at low spin: |Δθ| ≫ √(η/a²), so the upper root up = Δθ + disc
         # catastrophically cancels. In F32 up rounds to exactly 0 ⇒ k = up/um = 0, tempfac ∝ up = 0,
