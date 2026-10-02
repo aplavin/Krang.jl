@@ -101,6 +101,53 @@
         end
     end
 
+    @testset "case-2 Ip/Im and emission coordinates far from the hole (b up to 1.5e5)" begin
+        # Far from the hole r3 − r₊ ~ 1/b², and the B-equation halves Ip_o, Ip_s ≈ τ/(r₊ − r3) cancelled to Ip ~ τ/r:
+        # F32 Ip off by 0.56 (b = 1500) … 1e6 (b = 1.5e5) relative, F64 by 1.4 at b = 1.5e5; emission ϕ off by up to 2e-4
+        # rad (F32) / 2e-11 (F64). `Case2PiMinusF` drops the halves. References in 256-bit BigFloat: Ip/Im at the same
+        # T-rounded roots and rs (τ consistent with rs), emission coordinates from the same T-rounded screen point.
+        Bf = BigFloat
+        function old_Ipm(met, roots, rs, τ, νr)   # B-equations, for the gauge check
+            _, _, r3, r4 = roots
+            _, r31, r32, r41, r42, r43 = Krang._get_root_diffs(roots...)
+            rp, rm = 1 + √(1 - met.spin^2), 1 - √(1 - met.spin^2)
+            k = r32 * r41 / (r31 * r42)
+            φo, φs = asin(√(r31 / r41)), asin(√abs((rs - r4) / (rs - r3) * r31 / r41))
+            map((rp, rm)) do rh
+                n, c = (rh - r3) * r41 / ((rh - r4) * r31), 2 / √(r31 * r42) * r43 / ((rh - r3) * (rh - r4))
+                -c * Krang.JacobiElliptic.Pi(n, φo, k) - (τ / (rh - r3) + (νr ? -1 : 1) * c * Krang.JacobiElliptic.Pi(n, φs, k))
+            end
+        end
+        for T in (Float32, Float64), b in (10, 150, 1500, 15000, 150000), (αf, θo) in ((0.3, 0.3), (0.0, 0.05), (0.9, 1.5))
+            met = Krang.Kerr(T(0.5))
+            pix = Krang.MinoTimePixel(Krang.WithEmissionTime(), met, T(αf * b), T(-b), T(θo))
+            @test sum(Krang._isreal2, pix.roots) == 4
+            pixB = setprecision(256) do
+                Krang.MinoTimePixel(Krang.WithEmissionTime(), Krang.Kerr(Bf(T(0.5))), Bf(T(αf * b)), Bf(T(-b)), Bf(T(θo)))
+            end
+            for fr in (0.2, 0.45, 0.55, 0.8, 0.99)
+                τ = T(fr) * pix.total_mino_time
+                rs, νr, _, ok = Krang.emission_radius(pix, τ)
+                @test ok
+                _, _, Ip_s, Im_s = Krang.radial_w_I0_terms_integrals(met, rs, pix.roots, τ, νr)
+                t, r, θ, ϕ, = Krang.emission_coordinates(pix, τ)
+                setprecision(256) do
+                    mB, rB, rsB = Krang.Kerr(Bf(T(0.5))), Bf.(real.(pix.roots)), Bf(rs)
+                    τB = Krang.Ir_inf(mB, Complex{Bf}.(rB)) - Krang.Ir_s(mB, rsB, Complex{Bf}.(rB), νr)
+                    IpmB = Krang.radial_inf_integrals_Ipm_case2(mB, rB) .- Krang.radial_w_I0_terms_integrals_case2(mB, rsB, rB, τB, νr)[3:4]
+                    @test maximum(abs.((old_Ipm(mB, rB, rsB, τB, νr) .- IpmB) ./ IpmB)) < 1e-13   # same integrals as the B-equations
+                    @test abs((pix.Ip_inf_m_I0_terms - Ip_s) / IpmB[1] - 1) < 20eps(T)                # measured ≤ 1.2e-6 / 3.0e-15
+                    @test abs((pix.Im_inf_m_I0_terms - Im_s) / IpmB[2] - 1) < 20eps(T)
+                    tB, rB_, θB, ϕB, = Krang.emission_coordinates(pixB, Bf(T(fr)) * pixB.total_mino_time)
+                    @test abs(ϕ - ϕB) < 40eps(T)                                                     # measured ≤ 2.5e-6 / 4.1e-15
+                    @test abs(θ - θB) < 80eps(T)
+                    @test abs(r - rB_) / rB_ < 200eps(T)
+                    @test abs(t - tB) / abs(tB) < 200eps(T)
+                end
+            end
+        end
+    end
+
     @testset "_isreal2 near-zero roots" begin
         # Schwarzschild r=0 root: ~3e-15 + 3e-15·i, must classify real.
         ηv = η(ssmet, 0.0, 50.0, π/3)

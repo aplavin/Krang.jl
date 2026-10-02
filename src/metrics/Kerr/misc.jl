@@ -198,6 +198,99 @@ end
 @inline _sc_acc(u::T, m::T) where {T} =
     (one(T) - m) < sqrt(eps(T)) ? JacobiElliptic.sc(JacobiElliptic.Fukushima(), u, m) : JacobiElliptic.sc(u, m)
 
+"""
+φ-independent constants of the case-2 horizon-pole integral `Ip = ∫dr/((r − rh)·√R)` for one horizon root `rh`
+(r₊ or r₋), in a split without the `1/(rh − r3)` halves. The B-equations have `Ip = Ip_o − Ip_s` with
+`Ip_s = τ/(rh − r3) − coef_h·Π(n, φ_s)`, `Ip_o = −coef_h·Π(n, φ_o)`, `coef_h = coef·r43/((rh − r3)(rh − r4))`,
+`n = (rh − r3)·r41/((rh − r4)·r31)`, `coef = 2/√(r31·r42)`. Far from the hole r3 → r₊ (`r3 − r₊ ~ 1/η`): both halves are
+≈ τ/(r₊ − r3) while `Ip ~ τ/r`, and Float32 loses every digit (any error in τ or φ_s is amplified by 1/(r₊ − r3)).
+With `Π = F + (Π − F)` and `coef·(F(φ_o) − F(φ_s)) = τ`, the F parts and `τ/(rh − r3)` combine exactly into `τ/(rh − r4)`:
+
+    Ip_s = τ/(rh − r4) − c·(Π − F)(n, φ_s),    Ip_o = −c·(Π − F)(n, φ_o),
+
+with `c·(Π − F) = coef·r43·r41/((rh − r4)²·r31) · sin³φ/3 · R_J(cos²φ, Δ², 1, 1 − n·sin²φ)` for n ≤ 1 (no `1/(rh − r3)`
+left) and `c = coef_h`, `Π − F = FukushimaT(t1, h1) − Π(n1, φ)`, `n1 = j/n` for n > 1 (`rh > r4`). The two halves differ
+from the B-equations' by the I0 term `τ·(1/(rh − r4) − 1/(rh − r3))` (at the observer: τ = I0_inf); `Ip_o − Ip_s` is
+unchanged. Evaluate with [`_case2_Pi_m_F`](@ref) given the caller's Carlson values at φ, or both horizon roots at once
+with [`_case2_Pi_m_F_pair`](@ref).
+"""
+struct Case2PiMinusF{T}
+    "multiplier of the regular part: coef·r43·r41/((rh − r4)²·r31) (n ≤ 1) or coef·r43/((rh − r3)(rh − r4)) (n > 1)"
+    c::T
+    "R_J characteristic: n (n ≤ 1) or j/n (n > 1)"
+    n1::T
+    "FukushimaT companion (1 − n)(n − j)/n (n > 1; 0 otherwise)"
+    h1::T
+    "n > 1: Π − F = FukushimaT(t1, h1) − Π(n1, φ)"
+    transform::Bool
+    "1/(rh − r4): the τ coefficient of `Ip_s`"
+    inv_rh4::T
+end
+function Case2PiMinusF(rh3::T, rh4::T, r31::T, r41::T, r43::T, coef::T, j::T) where {T}
+    n = rh3 * r41 / (rh4 * r31)
+    # kept off n = j (∂_m Pi(n, φ, m) blows up there)
+    if n == j
+        n += eps(T)
+    end
+    return n > one(T) ?
+        Case2PiMinusF(coef * r43 / (rh3 * rh4), j / n, (one(T) - n) * (n - j) / n, true, inv(rh4)) :
+        Case2PiMinusF(coef * r43 * r41 / (rh4 * rh4 * r31), n, zero(T), false, inv(rh4))
+end
+
+# c·(Π − F)(n, φ) for cosφ ≥ 0 (case 2), from drf = R_F(cos²φ, Δ², 1), drj = R_J(cos²φ, Δ², 1, 1 − c.n1·sin²φ) and
+# t1 = sinφ/(cosφ·Δ) (read only for n > 1). Odd in sinφ.
+@inline _case2_Pi_m_F(c::Case2PiMinusF{T}, sinφ::T, sin2φ::T, drf::T, drj::T, t1::T) where {T} =
+    c.c * (c.transform ?
+        JacobiElliptic.CarlsonAlg.FukushimaT(t1, c.h1) - sinφ * muladd(c.n1 * sin2φ * T(1 / 3), drj, drf) :
+        sinφ * sin2φ * T(1 / 3) * drj)
+
+# (c·(Π − F) at r₊, at r₋) at the amplitude φ with sin²φ = sin2φ, cos²φ = cos2φ, Δ² = 1 − j·sin²φ = Δ2:
+# one R_F and one two-characteristic R_J.
+@inline function _case2_Pi_m_F_pair(cp::Case2PiMinusF{T}, cm::Case2PiMinusF{T}, sinφ::T, sin2φ::T, cos2φ::T, Δ2::T) where {T}
+    drf, _ = JacobiElliptic.CarlsonAlg.DRF(cos2φ, Δ2, one(T))
+    (drj_p, _), (drj_m, _) =
+        JacobiElliptic.CarlsonAlg.DRJ(cos2φ, Δ2, one(T), (one(T) - cp.n1 * sin2φ, one(T) - cm.n1 * sin2φ))
+    t1 = sinφ / (√cos2φ * √Δ2 + eps(T))
+    return _case2_Pi_m_F(cp, sinφ, sin2φ, drf, drj_p, t1), _case2_Pi_m_F(cm, sinφ, sin2φ, drf, drj_m, t1)
+end
+
+# Case-2 `Case2PiMinusF` constants at r₊ and r₋ from the (real) roots.
+@inline function _case2_Pi_m_F_constants(metric::Kerr{T}, roots::NTuple{4}) where {T}
+    _, _, r3, r4 = roots
+    _, r31, r32, r41, r42, r43 = _get_root_diffs(roots...)
+    a = metric.spin
+    rp = 1 + √(1 - a^2)
+    rm = 1 - √(1 - a^2)
+    coef = 2 / √(r31 * r42)
+    k = r32 * r41 / (r31 * r42)
+    return Case2PiMinusF(rp - r3, rp - r4, r31, r41, r43, coef, k), Case2PiMinusF(rm - r3, rm - r4, r31, r41, r43, coef, k)
+end
+
+# Observer-end (Ip_o, Im_o) of the case-2 split (`Case2PiMinusF`): φ_o has sin²φ_o = r31/r41, cos²φ_o = r43/r41,
+# Δ²_o = r43/r42 (no cancellation).
+@inline function _case2_Ipm_observer(cp::Case2PiMinusF{T}, cm::Case2PiMinusF{T}, r31::T, r41::T, r42::T, r43::T) where {T}
+    s2o = r31 / r41
+    Gp, Gm = _case2_Pi_m_F_pair(cp, cm, √s2o, s2o, r43 / r41, r43 / r42)
+    return -Gp, -Gm
+end
+@inline function _case2_Ipm_observer(metric::Kerr, roots::NTuple{4})
+    _, r31, _, r41, r42, r43 = _get_root_diffs(roots...)
+    return _case2_Ipm_observer(_case2_Pi_m_F_constants(metric, roots)..., r31, r41, r42, r43)
+end
+
+# Emission-end (Ip_s, Im_s) of the case-2 split at radius rs ≥ r4 and Mino time τ, signs as in
+# `radial_w_I0_terms_integrals_case2` (νr: before the radial turning point). sin²φ_s = (rs − r4)·r31/((rs − r3)·r41),
+# cos²φ_s = r43·(rs − r1)/((rs − r3)·r41), Δ²_s = r43·(rs − r2)/((rs − r3)·r42) (no cancellation).
+@inline function _case2_Ipm_w_I0_terms(metric::Kerr{T}, rs, roots::NTuple{4}, τ, νr) where {T}
+    r1, r2, r3, r4 = roots
+    _, r31, _, r41, r42, r43 = _get_root_diffs(roots...)
+    cp, cm = _case2_Pi_m_F_constants(metric, roots)
+    s2 = abs((rs - r4) / (rs - r3) * r31 / r41)
+    r43_rs3 = r43 / (rs - r3)
+    Gp, Gm = _case2_Pi_m_F_pair(cp, cm, √s2, s2, r43_rs3 * (rs - r1) / r41, r43_rs3 * (rs - r2) / r42)
+    return τ * cp.inv_rh4 + (νr ? -Gp : Gp), τ * cm.inv_rh4 + (νr ? -Gm : Gm)
+end
+
 function R2(α, φ, j)
     #FIXME: This function is undefined when α*cos(φ) = 1
     epsT = eps(α)
@@ -699,37 +792,12 @@ function Iϕ_inf(metric::Kerr{T}, roots, λ) where {T}
 end
 
 function Iϕ_inf_case2(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
-    _, _, r3, r4 = roots
-    _, r31, r32, r41, r42, r43 = _get_root_diffs(roots...)
     a = metric.spin
     a2 = a * a
     rp = 1 + √(1 - a2)
     rm = 1 - √(1 - a2)
-    rp3 = rp - r3
-    rp4 = rp - r4
-    rm3 = rm - r3
-    rm4 = rm - r4
-    #FIXME: This is a hack to avoid the division by zero
-    if (rp3 == zero(T))
-        rp3 = eps(T)
-    end
-
-    k = r32 * r41 / (r31 * r42)
-    x2_o = √(r31 / r41)
-
-    coef_p = 2 / √(r31 * r42) * r43 / (rp3 * rp4)
-    coef_m = 2 / √(r31 * r42) * r43 / (rm3 * rm4)
-    Πp_o = coef_p * JacobiElliptic.Pi(rp3 * r41 / (rp4 * r31), asin(x2_o), k)
-
-    arg = rm3 * r41 / (rm4 * r31)
-    # TODO: Come up with a better solve for this
-    if arg == k # Fix for ∂_m Pi blowing up when n = m
-        arg += eps(T)
-    end
-    Πm_o = coef_m * JacobiElliptic.Pi(arg, asin(x2_o), k)
-
-    Ipo_inf_m_I0_terms = -Πp_o
-    Imo_inf_m_I0_terms = -Πm_o
+    # Ip/Im in the cancellation-free split of `Case2PiMinusF` (paired with `Iϕ_w_I0_terms_case2`)
+    Ipo_inf_m_I0_terms, Imo_inf_m_I0_terms = _case2_Ipm_observer(metric, roots)
 
     return 2a / (rp - rm) *
            ((rp - a * λ / 2) * Ipo_inf_m_I0_terms - (rm - a * λ / 2) * Imo_inf_m_I0_terms)
@@ -835,39 +903,20 @@ end
 
 function Iϕ_w_I0_terms_case2(metric::Kerr{T}, rs, τ, roots::NTuple{4}, νr, λ) where {T}
     _, _, r3, r4 = roots
-    _, r31, r32, r41, r42, r43 = _get_root_diffs(roots...)
+    _, r31, _, r41, _, _ = _get_root_diffs(roots...)
     a = metric.spin
     a2 = a * a
     rp = 1 + √(1 - a2)
     rm = 1 - √(1 - a2)
-    rp3 = rp - r3
-    rp4 = rp - r4
-    rm3 = rm - r3
-    rm4 = rm - r4
-    #FIXME: This is a hack to avoid the division by zero
-    if (rp3 == zero(T))
-        rp3 = eps(T)
-    end
 
-    k = r32 * r41 / (r31 * r42)
     x2_s = √max((rs - r4) / (rs - r3) * r31 / r41, zero(T))
     #!(-1 < x2_s < 1) 
     !(x2_s < 1) && return T(Inf)
 
-    coef_p = 2 / √(r31 * r42) * r43 / (rp3 * rp4)
-    coef_m = 2 / √(r31 * r42) * r43 / (rm3 * rm4)
-    Πp_s = coef_p * JacobiElliptic.Pi(rp3 * r41 / (rp4 * r31), asin(x2_s), k)
-    arg = rm3 * r41 / (rm4 * r31)
-    # TODO: Come up with a better solve for this
-    if arg == k # Fix for ∂_m Pi blowing up when n = m
-        arg += eps(T)
-    end
-    Πm_s = coef_m * JacobiElliptic.Pi(arg, asin(x2_s), k)
+    # Ip/Im in the cancellation-free split of `Case2PiMinusF` (paired with `Iϕ_inf_case2`)
+    Ip_s, Im_s = _case2_Ipm_w_I0_terms(metric, rs, roots, τ, νr)
 
-    Ip = -τ / rp3 - (-1)^νr * Πp_s
-    Im = -τ / rm3 - (-1)^νr * Πm_s
-
-    return -2a / (rp - rm) * ((rp - a * λ / 2) * Ip - (rm - a * λ / 2) * Im)
+    return 2a / (rp - rm) * ((rp - a * λ / 2) * Ip_s - (rm - a * λ / 2) * Im_s)
 end
 
 function Iϕ_w_I0_terms_case3(metric::Kerr{T}, rs, τ, roots::NTuple{4}, λ) where {T}
@@ -976,14 +1025,6 @@ function It_inf_case2(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
     a = metric.spin
     rp = 1 + √(1 - a^2)
     rm = 1 - √(1 - a^2)
-    rp3 = rp - r3
-    rp4 = rp - r4
-    rm3 = rm - r3
-    rm4 = rm - r4
-    #FIXME: This is a hack to avoid the division by zero
-    if (rp3 == zero(T))
-        rp3 = eps(T)
-    end
 
     k = r32 * r41 / (r31 * r42)
     x2_o = √abs(r31 / r41)
@@ -998,18 +1039,8 @@ function It_inf_case2(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
     #equation B38
     I2_total = r3 - E_o # asymptotic Divergent piece is not included
 
-    coef_p = 2 / √(r31 * r42) * r43 / (rp3 * rp4)
-    coef_m = 2 / √(r31 * r42) * r43 / (rm3 * rm4)
-    Πp_o = coef_p * JacobiElliptic.Pi(rp3 * r41 / (rp4 * r31), asin(x2_o), k)
-    arg = rm3 * r41 / (rm4 * r31)
-    # TODO: Come up with a better solve for this
-    if arg == k # Fix for ∂_m Pi blowing up when n = m
-        arg += eps(T)
-    end
-    Πm_o = coef_m * JacobiElliptic.Pi(arg, asin(x2_o), k) # Seems to cause NaNs
-
-    Ip_total = -Πp_o
-    Im_total = -Πm_o
+    # Ip/Im in the cancellation-free split of `Case2PiMinusF` (paired with `It_w_I0_terms_case2`)
+    Ip_total, Im_total = _case2_Ipm_observer(metric, roots)
 
     return -(
         4 / (rp - rm) *
@@ -1179,14 +1210,6 @@ end
     a = metric.spin
     rp = 1 + √(1 - a^2)
     rm = 1 - √(1 - a^2)
-    rp3 = rp - r3
-    rp4 = rp - r4
-    rm3 = rm - r3
-    rm4 = rm - r4
-    #FIXME: This is a hack to avoid the division by zero
-    if (rp3 == zero(T))
-        rp3 = eps(T)
-    end
 
     k = r32 * r41 / (r31 * r42)
     x2_s = √abs((rs - r4) / (rs - r3) * r31 / r41)
@@ -1214,18 +1237,10 @@ end
     I2_s = √(evalpoly(rs, poly_coefs)) / (rs - r3) - E_s
     I2_total = -(r1 * r4 + r2 * r3) / 2 * τ + (-1)^νr * I2_s# asymptotic Divergent piece is not included
 
-    coef_p = 2 / √(r31 * r42) * r43 / (rp3 * rp4)
-    coef_m = 2 / √(r31 * r42) * r43 / (rm3 * rm4)
-    Πp_s = coef_p * JacobiElliptic.Pi(rp3 * r41 / (rp4 * r31), asin(x2_s), k)
-    arg = rm3 * r41 / (rm4 * r31)
-    # TODO: Come up with a better solve for this
-    if arg == k # Fix for ∂_m Pi blowing up when n = m
-        arg += eps(T)
-    end
-    Πm_s = coef_m * JacobiElliptic.Pi(rm3 * r41 / (rm4 * r31), asin(x2_s), k)
-
-    Ip_total = -τ / rp3 - (-1)^νr * Πp_s
-    Im_total = -τ / rm3 - (-1)^νr * Πm_s
+    # Ip/Im in the cancellation-free split of `Case2PiMinusF` (paired with `It_inf_case2`)
+    Ip_s, Im_s = _case2_Ipm_w_I0_terms(metric, rs, roots, τ, νr)
+    Ip_total = -Ip_s
+    Im_total = -Im_s
 
     return (
         4 / (rp - rm) *
@@ -1369,7 +1384,9 @@ end
 """
     radial_inf_integrals_Ipm(met, roots) -> (Ip, Im)
 
-`Ip`, `Im` (horizon-pole) halves of [`radial_inf_integrals`](@ref).
+`Ip`, `Im` (horizon-pole) halves of [`radial_inf_integrals`](@ref). In case 2 (four real roots) the I0 terms removed are
+`I0/(rh − r4)` rather than the B-equations' `I0/(rh − r3)` (see [`Case2PiMinusF`](@ref)), matching
+[`radial_w_I0_terms_integrals`](@ref); only differences of the two are meaningful.
 """
 @inline function radial_inf_integrals_Ipm(met::Kerr, roots::NTuple{4})
     numreals = sum(_isreal2.(roots))
@@ -1406,40 +1423,8 @@ Returns the radial integrals for the case where there are four real roots in the
     return I1o_m_I0_terms, I2o_m_I0_terms
 end
 
-@inline function radial_inf_integrals_Ipm_case2(metric::Kerr{T}, roots::NTuple{4}) where {T}
-    roots = real.(roots)
-    _, _, r3, r4 = roots
-    _, r31, r32, r41, r42, _ = _get_root_diffs(roots...)
-    r43 = r4 - r3
-    a = metric.spin
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
-    rp3 = rp - r3
-    rp4 = rp - r4
-    rm3 = rm - r3
-    rm4 = rm - r4
-    #FIXME: This is a hack to avoid the division by zero
-    if (rp3 == zero(T))
-        rp3 = eps(T)
-    end
-
-    k = r32 * r41 / (r31 * r42)
-    x2_o = √abs(r31 / r41)
-
-    coef_p = 2 / √(r31 * r42) * r43 / (rp3 * rp4)
-    coef_m = 2 / √(r31 * r42) * r43 / (rm3 * rm4)
-
-    Ipo_m_I0_terms =
-        -coef_p * JacobiElliptic.Pi(rp3 * r41 / (rp4 * r31) + eps(T), asin(x2_o), k)
-    arg = rm3 * r41 / (rm4 * r31)
-    # TODO: Come up with a better solve for this
-    if arg == k # Fix for ∂_m Pi blowing up when n = m
-        arg += eps(T)
-    end
-    Imo_m_I0_terms = -coef_m * JacobiElliptic.Pi(arg, asin(x2_o), k)
-
-    return Ipo_m_I0_terms, Imo_m_I0_terms
-end
+# Ip/Im in the cancellation-free split of `Case2PiMinusF` (paired with `radial_w_I0_terms_integrals_case2`).
+@inline radial_inf_integrals_Ipm_case2(metric::Kerr, roots::NTuple{4}) = _case2_Ipm_observer(metric, real.(roots))
 
 """
 Returns the radial integrals for the case where there are two real roots in the radial potential
@@ -1597,19 +1582,6 @@ Returns the radial integrals for the case where there are four real roots in the
     r1, r2, r3, r4 = roots
     _, r31, r32, r41, r42, _ = _get_root_diffs(roots...)
     r43 = r4 - r3
-    a = metric.spin
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
-    rp3 = rp - r3
-    rp4 = rp - r4
-    rm3 = rm - r3
-    rm4 = rm - r4
-
-    #FIXME: This is a hack to avoid the division by zero
-    if (rp3 == zero(T))
-        rp3 = eps(T)
-    end
-
     k = r32 * r41 / (r31 * r42)
     x2_s = √abs((rs - r4) / (rs - r3) * r31 / r41)
     !(x2_s < 1) && return zero(T), zero(T), zero(T), zero(T), zero(T)
@@ -1635,18 +1607,8 @@ Returns the radial integrals for the case where there are four real roots in the
     I2_s = √abs(evalpoly(rs, poly_coefs)) / (rs - r3) - E_s
     I2_total = (r1 * r4 + r2 * r3) / 2 * τ - (-1)^νr * I2_s# asymptotic Divergent piece is not included
 
-    coef_p = 2 / √(r31 * r42) * r43 / (rp3 * rp4)
-    coef_m = 2 / √(r31 * r42) * r43 / (rm3 * rm4)
-    Πp_s = coef_p * JacobiElliptic.Pi(rp3 * r41 / (rp4 * r31), asin(x2_s), k)
-    arg = rm3 * r41 / (rm4 * r31)
-    # TODO: Come up with a better solve for this
-    if arg == k # Fix for ∂_m Pi blowing up when n = m
-        arg += eps(T)
-    end
-    Πm_s = coef_m * JacobiElliptic.Pi(arg, asin(x2_s), k)
-
-    Ip_total = τ / rp3 + (-1)^νr * Πp_s
-    Im_total = τ / rm3 + (-1)^νr * Πm_s
+    # Ip/Im in the cancellation-free split of `Case2PiMinusF` (paired with `radial_inf_integrals_Ipm_case2`)
+    Ip_total, Im_total = _case2_Ipm_w_I0_terms(metric, rs, roots, τ, νr)
 
     return I1_total, I2_total, Ip_total, Im_total
 
