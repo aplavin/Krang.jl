@@ -90,7 +90,9 @@ end
         cone_obs_mtl = raytrace.(pix_mtl, Ref(mesh))
         cone_delta = abs.(Array(cone_obs_mtl) .- cone_obs_s)
 
-        @test maximum(cone_delta) < 0.04f0
+        # near-escape pixels are ill-conditioned (rs from a near-cancelling denominator), so
+        # ulp-level differences of Metal's transcendentals are amplified proportionally to rs
+        @test all(cone_delta .<= 1.0f-2 .* max.(abs.(cone_obs_s), 1.0f0))
         @test sum(cone_delta) / length(cone_delta) < 0.003f0
         @test sum(abs, Array(cone_obs_mtl)) > 0.0f0
     end
