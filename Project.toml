@@ -1,7 +1,7 @@
 name = "Krang"
 uuid = "54806c32-d51a-438d-8447-e0041be2fbfb"
 authors = ["Dominic <dochang@g.harvard.edu> and contributors"]
-version = "0.4.1"
+version = "0.5.0"
 
 [deps]
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
@@ -23,7 +23,7 @@ KrangReactantExt = "Reactant"
 [compat]
 DocStringExtensions = "0.9"
 GeometryBasics = "0.5"
-JacobiElliptic = "0.3"
+JacobiElliptic = "0.4"
 PolarizedTypes = "0.1"
 Reactant = "0.2"
 Roots = "2.2"
