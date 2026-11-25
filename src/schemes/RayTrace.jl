@@ -130,13 +130,11 @@ end
 #https://journals.aps.org/prd/abstract/10.1103/PhysRevD.86.084049
 function t_kerr_schild(metric::Kerr{T}, tBL, rBL) where {T}
     a = metric.spin
-    temp = sqrt(1 - a^2)
-    rp = 1 + temp
-    rm = 1 - temp
+    rp, rm = horizon(metric), inner_horizon(metric)
     num = rBL - rp
     den = rBL - rm
 
-    term1 = (rp^2 + a^2) * log(abs(num / den)) / (2temp)
+    term1 = (rp^2 + a^2) * log(abs(num / den)) / (rp - rm)
     term2 = -2 * log(2 / (rBL - rm))
     return tBL + term1 + term2
 end
@@ -153,10 +151,9 @@ struct KerrSchildAzimuth{T}
     "a / (r₊ − r₋)"
     c::T
 end
-function KerrSchildAzimuth(metric::Kerr{T}) where {T}
-    a = metric.spin
-    temp = sqrt(1 - a^2)
-    KerrSchildAzimuth(a, horizon(metric), 1 - temp, a / (2temp))
+function KerrSchildAzimuth(metric::Kerr)
+    rp, rm = horizon(metric), inner_horizon(metric)
+    KerrSchildAzimuth(metric.spin, rp, rm, metric.spin / (rp - rm))
 end
 
 @inline ϕ_kerr_schild(k::KerrSchildAzimuth, rBL, ϕBL) = ϕBL + k.c * log(abs((rBL - k.rp) / (rBL - k.rm))) - atan(k.a, rBL)

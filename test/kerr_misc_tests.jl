@@ -39,6 +39,16 @@
         @test abs(imag(roots[3])) ≈ 0.031039380134137873 rtol = 1e-3
     end
 
+    @testset "horizons r± = 1 ± √(1 − a²) to rounding ($T)" for T in (Float64, Float32)
+        # r₋ is a²/r₊: the textbook 1 − √(1 − a²) cancels at small spin
+        for a in (sqrt(eps(T)), 1e-3, 0.1, -0.9, 0.998, 0.99999)
+            m, s = Kerr(T(a)), sqrt(1 - big(T(a))^2)
+            @test horizon(m) ≈ 1 + s rtol = 2eps(T)
+            @test inner_horizon(m) ≈ 1 - s rtol = 4eps(T)
+        end
+        @test inner_horizon(Kerr(zero(T))) === zero(T)
+    end
+
     @testset "radial roots near the principal null direction (pole-on screen centre)" begin
         # R(r) = r⁴ + A r² + B r + C ≈ (r² + a²)² there; the roots must satisfy Vieta's relations
         # (Σr = 0, Σr_ir_j = A, Σr_ir_jr_k = −B, Πr = C) — an algorithm-independent check.

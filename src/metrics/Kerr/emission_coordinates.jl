@@ -47,12 +47,10 @@ Returns 0 if the emission coordinates do not exist for that screen coordinate.
 - `τ` : Mino time
 """
 @inline function emission_radius(pix::AbstractPixel, τ::T)::Tuple{T,Bool,Int,Bool} where {T}
-    met = metric(pix)
-    a = met.spin
     ans = zero(T)
     νr = true
 
-    rh = one(T) + √(one(T) - a^2)
+    rh = horizon(metric(pix))
 
     numreals = sum(Int.(_isreal2.(roots(pix))))
 
@@ -126,8 +124,7 @@ end
     _, _, Ip_s, Im_s = radial_w_I0_terms_integrals(metric(pix), rs, roots(pix), τ, νr)
     Ip = Ip_inf_m_I0_terms(pix) - Ip_s
     Im = Im_inf_m_I0_terms(pix) - Im_s
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
+    rp, rm = horizon(metric(pix)), inner_horizon(metric(pix))
     return 2a / (rp - rm) * ((rp - half_aλ) * Ip - (rm - half_aλ) * Im)
 end
 
@@ -136,8 +133,7 @@ end
     a = metric(pix).spin
     half_aλ = a * λ(pix) / 2
     I0, I1, I2, Ip, Im = @inline radial_integrals(pix, rs, τ, νr)
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
+    rp, rm = horizon(metric(pix)), inner_horizon(metric(pix))
     It = 4 / (rp - rm) * (rp * (rp - half_aλ) * Ip - rm * (rm - half_aλ) * Im) + 4 * I0 + 2 * I1 + I2
     Iϕ = 2a / (rp - rm) * ((rp - half_aλ) * Ip - (rm - half_aλ) * Im)
     return It, Iϕ

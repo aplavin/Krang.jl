@@ -244,9 +244,7 @@ end
 @inline function _case2_Pi_m_F_constants(metric::Kerr{T}, roots::NTuple{4}) where {T}
     _, _, r3, r4 = roots
     _, r31, r32, r41, r42, r43 = _get_root_diffs(roots...)
-    a = metric.spin
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
+    rp, rm = horizon(metric), inner_horizon(metric)
     coef = 2 / √(r31 * r42)
     k = r32 * r41 / (r31 * r42)
     return Case2PiMinusF(rp - r3, rp - r4, r31, r41, r43, coef, k), Case2PiMinusF(rm - r3, rm - r4, r31, r41, r43, coef, k)
@@ -779,9 +777,7 @@ end
 
 function Iϕ_inf_case2(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
     a = metric.spin
-    a2 = a * a
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+    rp, rm = horizon(metric), inner_horizon(metric)
     # Ip/Im in the cancellation-free split of `Case2PiMinusF` (paired with `Iϕ_w_I0_terms_case2`)
     Ipo_inf_m_I0_terms, Imo_inf_m_I0_terms = _case2_Ipm_observer(metric, roots)
 
@@ -795,9 +791,7 @@ function Iϕ_inf_case3(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
     r1, r2, r21 = real.((r1, r2, r21))
 
     a = metric.spin
-    a2 = a * a
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+    rp, rm = horizon(metric), inner_horizon(metric)
     rp1 = real(rp - r1)
     rp2 = real(rp - r2)
     rm1 = real(rm - r1)
@@ -829,9 +823,7 @@ end
 function Iϕ_inf_case4(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
     _, r2, _, r4 = roots
     a = metric.spin
-    a2 = a * a
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+    rp, rm = horizon(metric), inner_horizon(metric)
 
     a1 = abs(imag(r4))
     a2 = abs(imag(r2))
@@ -891,9 +883,7 @@ function Iϕ_w_I0_terms_case2(metric::Kerr{T}, rs, τ, roots::NTuple{4}, νr, λ
     _, _, r3, r4 = roots
     _, r31, _, r41, _, _ = _get_root_diffs(roots...)
     a = metric.spin
-    a2 = a * a
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+    rp, rm = horizon(metric), inner_horizon(metric)
 
     x2_s = √max((rs - r4) / (rs - r3) * r31 / r41, zero(T))
     #!(-1 < x2_s < 1) 
@@ -911,9 +901,7 @@ function Iϕ_w_I0_terms_case3(metric::Kerr{T}, rs, τ, roots::NTuple{4}, λ) whe
     r1, r2, r21 = real.((r1, r2, r21))
 
     a = metric.spin
-    a2 = a * a
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+    rp, rm = horizon(metric), inner_horizon(metric)
     rp1 = real(rp - r1)
     rp2 = real(rp - r2)
     rm1 = real(rm - r1)
@@ -946,9 +934,7 @@ end
 function Iϕ_w_I0_terms_case4(metric::Kerr{T}, rs, τ, roots::NTuple{4}, λ) where {T}
     _, r2, _, r4 = roots
     a = metric.spin
-    a2 = a * a
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+    rp, rm = horizon(metric), inner_horizon(metric)
 
     a1 = abs(imag(r4))
     a2 = abs(imag(r2))
@@ -1009,8 +995,7 @@ function It_inf_case2(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
     _, r31, r32, r41, r42, _ = _get_root_diffs(roots...)
     r43 = r4 - r3
     a = metric.spin
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
+    rp, rm = horizon(metric), inner_horizon(metric)
 
     k = r32 * r41 / (r31 * r42)
     x2_o = √abs(r31 / r41)
@@ -1043,8 +1028,7 @@ function It_inf_case3(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
     r2 = real(r2)
     r1 = real(r1)
     a = metric.spin
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
+    rp, rm = horizon(metric), inner_horizon(metric)
     rp1 = real(rp - r1)
     rp2 = real(rp - r2)
     rm1 = real(rm - r1)
@@ -1092,8 +1076,7 @@ function It_inf_case4(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
     a = metric.spin
     _, r2, _, r4 = roots
 
-    rp = one(T) + √(oneT - a^2)
-    rm = one(T) - √(oneT - a^2)
+    rp, rm = horizon(metric), inner_horizon(metric)
 
     a1 = abs(imag(r4))
     a2 = abs(imag(r2))
@@ -1194,8 +1177,7 @@ end
     _, r31, r32, r41, r42, _ = _get_root_diffs(roots...)
     r43 = r4 - r3
     a = metric.spin
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
+    rp, rm = horizon(metric), inner_horizon(metric)
 
     k = r32 * r41 / (r31 * r42)
     x2_s = √abs((rs - r4) / (rs - r3) * r31 / r41)
@@ -1244,8 +1226,7 @@ end
     r2 = real(r2)
     r1 = real(r1)
     a = metric.spin
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
+    rp, rm = horizon(metric), inner_horizon(metric)
     rp1 = real(rp - r1)
     rp2 = real(rp - r2)
     rm1 = real(rm - r1)
@@ -1297,8 +1278,7 @@ end
 @inline function It_w_I0_terms_case4(metric::Kerr{T}, rs, τ, roots::NTuple{4}, λ) where {T}
     a = metric.spin
     _, r2, _, r4 = roots
-    rp = 1 + √(1 - a^2)
-    rm = 1 - √(1 - a^2)
+    rp, rm = horizon(metric), inner_horizon(metric)
 
     a1 = abs(imag(r4))
     a2 = abs(imag(r2))
@@ -1448,10 +1428,7 @@ end
     r1, r2, _, _ = roots
     r21 = r2 - r1
     r1, r2, r21 = real.((r1, r2, r21))
-    a = metric.spin
-    a2 = a * a
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+    rp, rm = horizon(metric), inner_horizon(metric)
     rp1 = rp - r1
     rp2 = rp - r2
     rm1 = rm - r1
@@ -1513,9 +1490,7 @@ end
 end
 
 @inline function radial_inf_integrals_Ipm_case4(metric::Kerr{T}, roots::NTuple{4}) where {T}
-    spin2 = metric.spin^2
-    rp = 1 + √(1 - spin2)
-    rm = 1 - √(1 - spin2)
+    rp, rm = horizon(metric), inner_horizon(metric)
     (; a2, b1, C, D, k4, go) = _case4_inf_geometry(roots, T)
 
     x4_p = (rp + b1) / a2
@@ -1613,10 +1588,7 @@ Returns the radial integrals for the case where there are two real roots in the 
     r21, r31, r32, r41, r42, _ = _get_root_diffs(roots...)
 
     r1, r2, r21 = real.((r1, r2, r21))
-    a = metric.spin
-    a2 = a * a
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+    rp, rm = horizon(metric), inner_horizon(metric)
     rp1 = rp - r1
     rp2 = rp - r2
     rm1 = rm - r1
@@ -1665,10 +1637,7 @@ Returns the radial integrals for the case where there are no real roots in the r
     τ,
 ) where {T}
     _, r2, _, r4 = roots
-    a = metric.spin
-    a2 = a * a
-    rp = 1 + √(1 - a2)
-    rm = 1 - √(1 - a2)
+    rp, rm = horizon(metric), inner_horizon(metric)
 
     a1 = abs(imag(r4))
     a2 = abs(imag(r2))

@@ -20,6 +20,7 @@ Krang.Kerr
 Krang.metric_uu
 Krang.metric_dd
 Krang.horizon
+Krang.inner_horizon
 ```
 
 ```@docs

@@ -1,4 +1,4 @@
-export Kerr, horizon, metric_dd, metric_uu
+export Kerr, horizon, inner_horizon, metric_dd, metric_uu
 
 """
     $TYPEDEF
@@ -30,12 +30,14 @@ struct Kerr{T} <: AbstractMetric
 end
 
 """
-Outer Horizon for the Kerr metric.
+Outer horizon r₊ = M + √(M² − a²) of the Kerr metric.
 """
-function horizon(metric::Kerr{T}) where {T}
-    m = metric.mass
-    return m + √(m - metric.spin^2)
-end
+horizon(metric::Kerr) = (m = metric.mass; a = metric.spin; m + √((m - a) * (m + a)))
+
+"""
+Inner horizon r₋ = a²/r₊, equal to M − √(M² − a²) without its cancellation at small spin.
+"""
+inner_horizon(metric::Kerr) = metric.spin^2 / horizon(metric)
 
 function Δ(metric::Kerr{T}, r) where {T}
     return r^2 - T(2)r + metric.spin^2
