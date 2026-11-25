@@ -27,12 +27,13 @@ end
 """
     MinoTimePixel(mode::EmissionTimeMode, met::Kerr, α, β, θo)
 
-[`MinoTimePixel`](@ref) for the screen point `(α, β)` of an observer at inclination `θo`.
+[`MinoTimePixel`](@ref) for the screen point `(α, β)` of an observer at inclination `θo`, traced at
+[`traced_screen_point`](@ref).
 """
 function MinoTimePixel(mode::M, met::Kerr{T}, α, β, θo) where {M<:EmissionTimeMode,T}
+    (; α, β, roots) = traced_screen_point(met, α, β, θo)
     η = Krang.η(met, α, β, θo)
     λ = Krang.λ(met, α, θo)
-    roots = get_radial_roots(met, α, β, θo)
     Ip, Im = radial_inf_integrals_Ipm(met, roots)
     MinoTimePixel{M,T,_I12_type(mode, T)}(met, (α, β), θo, η, λ, roots, Ir_inf(met, roots), total_mino_time(met, roots),
         Ip, Im, _θ_motion(met, θo, η, λ, α, β, mode), _I12_terms(mode, met, roots))

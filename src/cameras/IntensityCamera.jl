@@ -37,14 +37,14 @@ Construct an `IntensityPixel` object with the given Kerr metric, screen coordina
 - An `IntensityPixel` object initialized with the given parameters.
 
 # Details
-This function calculates the η and λ values using the provided Kerr metric and screen coordinates. 
-It then computes the radial roots. 
+This function computes the traced screen point and its radial roots ([`traced_screen_point`](@ref)),
+then the η and λ values.
 Finally, it initializes an `IntensityPixel` object with the calculated values and the provided parameters.
 """
 function IntensityPixel(met::Kerr{T}, α, β, θo) where {T}
+    (; α, β, roots) = traced_screen_point(met, α, β, θo)
     tempη = Krang.η(met, α, β, θo)
     tempλ = Krang.λ(met, α, θo)
-    roots = Krang.get_radial_roots(met, α, β, θo)
     I0_inf = Krang.Ir_inf(met, roots)
     τ_total = total_mino_time(met, roots)
     tm = _θ_motion(met, θo, tempη, tempλ, α, β)

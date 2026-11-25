@@ -497,6 +497,24 @@ Radial roots of the ray through the screen point `(α, β)` of an observer at in
 """
 get_radial_roots(metric::Kerr, α, β, θo) = _radial_roots(_radial_coeffs(metric, α, β, θo)...)
 
+"""
+    traced_screen_point(metric::Kerr, α, β, θo) -> (; α, β, roots)
+
+The screen point a pixel at `(α, β)` traces, with its radial roots: `(α, β)` itself, except on the critical curve to
+within rounding. There the radial potential has an exact double root r₃ = r₄: the ray winds forever at the spherical
+photon orbit (infinite Mino time). The nearest point outward along the screen radius without one is traced instead,
+the limit from the escaping side.
+"""
+@inline function traced_screen_point(metric::Kerr, α, β, θo)
+    while true
+        roots = get_radial_roots(metric, α, β, θo)
+        _double_radial_root(roots) || return (; α, β, roots)
+        α, β = (α, β) .* nextfloat(one(α))
+    end
+end
+# the case-2 modulus r32·r41/(r31·r42) is exactly 1
+@inline _double_radial_root((_, _, r3, r4)) = _isreal2(r3) && real(r3) == real(r4)
+
 # Far from the hole (b = √η ≫ 1) A ≈ −b², C ≈ −a²b², B ≈ 2b², D ≈ 2b⁴, and the resolvent terms P³, Q² ~ A⁶/432
 # overflow Float32 at b ≈ 2700 (Inf − Inf = NaN roots). Above `_roots_scale_limit(T)` (|A| ≈ b² ≳ 2¹⁹ in Float32,
 # never reached in Float64) the quartic is solved for x = r/σ, σ a power of two (exact rescaling of coefficients and

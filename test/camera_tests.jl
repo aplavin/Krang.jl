@@ -33,14 +33,16 @@
 
         @testset "Intensity Pixel" begin
             intpix = Krang.IntensityPixel(met, α, β, θo)
+            # b = √27 is on the critical curve: the pixel traces its escaping neighbour (`traced_screen_point`)
+            αβ = (α, β) .* nextfloat(1.0)
 
-            @test Krang.screen_coordinate(intpix) == (α, β)
+            @test Krang.screen_coordinate(intpix) == αβ
             @test Krang.inclination(intpix) == θo
-            @test Krang.η(intpix) == Krang.η(met, α, β, θo)
-            @test Krang.λ(intpix) == Krang.λ(met, α, θo)
+            @test Krang.η(intpix) == Krang.η(met, αβ..., θo)
+            @test Krang.λ(intpix) == Krang.λ(met, αβ[1], θo)
             @test max((abs.(Krang.roots(intpix) .- crit_roots))...) ≈ 0.0 atol = 1e-5
-            @test Krang.I0_inf(intpix) ≈ Krang.Ir_inf(met, crit_roots)
-            @test Krang.Ir_inf(intpix) ≈ Krang.Ir_inf(met, crit_roots)
+            @test isinf(Krang.Ir_inf(met, crit_roots)) && isfinite(Krang.I0_inf(intpix))
+            @test Krang.Ir_inf(intpix) == Krang.I0_inf(intpix)
         end
 
         @testset "Intensity Screen" begin
@@ -113,5 +115,22 @@
         for (α, β, θod, a) in ((-0.15873016, 0.15873016, 20.0, 0.7), (0.3, 0.05, 30.0, 0.9))
             @test check_sweep(Krang.Kerr(T(a)), T(α), T(β), T(deg2rad(θod))) == 0
         end
+    end
+
+    @testset "Screen point on the critical curve within rounding" begin
+        # Float32, a = 0.94, θo = 17°: the radial potential at (5.5062294, 0) has an exact double root
+        met, θo = Krang.Kerr(0.94f0), Float32(deg2rad(17))
+        @test Krang.get_radial_roots(met, 5.5062294f0, 0f0, θo)[3:4] == (2.9364638f0, 2.9364638f0)
+        tp = Krang.traced_screen_point(met, 5.5062294f0, 0f0, θo)
+        @test (tp.α, tp.β) === (5.50623f0, 0f0)   # one ulp outward: escaping side
+        @test real.(tp.roots[3:4]) == (2.9357736f0, 2.9371545f0)
+        for P in (Krang.IntensityPixel, Krang.SlowLightIntensityPixel, (a...) -> Krang.MinoTimePixel(Krang.NoEmissionTime(), a...))
+            pix = P(met, 5.5062294f0, 0f0, θo)
+            @test pix.screen_coordinate === (5.50623f0, 0f0)
+            @test pix.total_mino_time ≈ 3.9257867f0
+        end
+        # any other point is traced as is
+        @test Krang.traced_screen_point(met, 7f0, 1f0, θo) ===
+              (; α = 7f0, β = 1f0, roots = Krang.get_radial_roots(met, 7f0, 1f0, θo))
     end
 end

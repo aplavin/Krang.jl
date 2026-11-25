@@ -69,15 +69,14 @@ Construct a `SlowLightIntensityPixel` object with the given Kerr metric, screen 
 - A `SlowLightIntensityPixel` object initialized with the given parameters.
 
 # Details
-This function calculates the η and λ values using the provided Kerr metric and screen coordinates. 
-It then computes the radial roots. 
-It also calculates the radial and angular antiderivatives. 
+This function computes the traced screen point and its radial roots ([`traced_screen_point`](@ref)),
+then the η and λ values and the radial and angular antiderivatives.
 Finally, it initializes a `SlowLightIntensityPixel` object with the calculated values and the provided parameters.
 """
 function SlowLightIntensityPixel(met::Kerr{T}, α, β, θo) where {T}
+    (; α, β, roots) = traced_screen_point(met, α, β, θo)
     tempη = Krang.η(met, α, β, θo)
     tempλ = Krang.λ(met, α, θo)
-    roots = Krang.get_radial_roots(met, α, β, θo)
     I1, I2, Ip, Im = radial_inf_integrals(met, roots)
     I0_inf = Krang.Ir_inf(met, roots)
     τ_total = total_mino_time(met, roots)
