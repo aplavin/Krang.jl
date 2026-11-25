@@ -313,6 +313,29 @@
             end
         end
     end
+    @testset "S1: quadrature of the integrand; Float32 at tanφ = 1/α and for a nearly real complex root pair" begin
+        x, w = gausslegendre(400)
+        quad(α, φ, j) = φ / 2 * sum(w .* map(θ -> inv((1 + α * tan(θ)) * √(1 - j * sin(θ)^2)), φ / 2 .* (x .+ 1)))
+        for (α, φ, j) in ((0.3, 1.2, 0.6), (-0.002, 1.55, 0.9), (-0.002, 1.56, 0.97), (0.002, 1.5, 0.97),
+                          (2.0, -0.3, 0.2), (-0.5, -1.2, 0.8), (0.05, 1.5, 0.999), (0.0, 1.3, 0.7))
+            @test Krang.S1(α, φ, j) ≈ quad(α, φ, j) rtol = 1e-12
+        end
+        # tanφ = +1/α: the integrand is regular
+        for α in (-0.002f0, 0.002f0, -0.05f0), j in (0.9f0, 0.9996f0), δ in (-3f-3, -1f-4, 2f-5, 1f-3)
+            φ = atan(inv(abs(α))) * sign(α) + δ
+            @test Krang.S1(α, φ, j) ≈ Krang.S1(Float64(α), Float64(φ), Float64(j)) atol = 2f-4
+        end
+        # case 4, complex root pair with |Im r| = 0.0104: every sample has φ within 4e-3 of π/2, horizon α ~ −1e-3
+        p32 = Krang.SlowLightIntensityPixel(Kerr(0.94f0), -0.9375f0, 0f0, Float32(π / 3))
+        p64 = Krang.SlowLightIntensityPixel(Kerr(Float64(0.94f0)), -0.9375, 0.0, Float64(Float32(π / 3)))
+        τt = Krang.total_mino_time(p64)
+        for f in range(0.02, 0.98, length = 97)
+            ϕ32 = Krang.emission_coordinates(p32, Float32(f * τt))[4]
+            ϕ64 = Krang.emission_coordinates(p64, Float64(Float32(f * τt)))[4]
+            @test rem2pi(ϕ32 - ϕ64, RoundNearest) ≈ 0 atol = 1e-2
+        end
+    end
+
     @testset "Case 3 F32 stability (αp/αm cancellation)" begin
         # F32 photon-ring grazing pixel; (S,D,R)-form keeps case-3 fields F32-close to F64.
         p64 = Krang.SlowLightIntensityPixel(Krang.Kerr(0.94), -2.6, 0.6, π / 3)

@@ -406,10 +406,10 @@
 
     @testset "Float32 finiteness on near-singular captured rays" begin
         # Captured rays whose t/φ elliptic integrals (Ip/Im) sit on a Π-pole overflow to ±Inf
-        # in Float32 at a razor-thin τ, while Float64 stays finite. Case-4 hits it via f2/S1,
+        # in Float32 at a razor-thin τ, while Float64 stays finite. Case-4 hits it via S1,
         # case-3 via _R1_alpha_combined's f1_α. Public-API reproducers.
         reprs = [
-            (0.9f0, -0.35225052f0, 0.039138954f0, 0.29670566f0, 0.265696f0),          # case-4 (f2)
+            (0.9f0, -0.35225052f0, 0.039138954f0, 0.29670566f0, 0.265696f0),          # case-4 (S1)
             (0.9f0, -2.5551102f0, -0.35618728f0, Float32(deg2rad(17)),
                 let p = Krang.SlowLightIntensityPixel(Kerr(0.9f0), -2.5551102f0, -0.35618728f0, Float32(deg2rad(17)))
                     τt = Krang.total_mino_time(p); Δτ = (0.01f0 - 0.99f0) * τt / 800

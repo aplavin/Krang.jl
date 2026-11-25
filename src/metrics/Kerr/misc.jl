@@ -80,16 +80,6 @@ function f1(α, sinφ, j)
     return p1temp / 2 * log(abs((p1temp * tempsinφ + sinφ) / (p1temp * tempsinφ - sinφ)))
 end
 
-function f2(α, sinφ, j)
-    p2 = √((1 + α^2) / (1 - j + α^2))
-    t = √(1 - j * sinφ^2)
-    # (1 + p2·t)/(1 − p2·t) = (1 + p2·t)²/(1 − p2²·t²); the direct denominator
-    # `1 − p2·t` cancels to exactly 0 in Float32, whereas the exact identity
-    # `1 − p2²·t² = j(α²·sin²φ − cos²φ)/(1 − j + α²)` does not.
-    one_minus_p2sq_tsq = j * (α^2 * sinφ^2 - (1 - sinφ^2)) / (1 - j + α^2)
-    return p2 / 2 * log(abs((1 - p2) / (1 + p2) * (1 + p2 * t)^2 / one_minus_p2sq_tsq))
-end
-
 # True where the θo→0 azimuth limit beats the direct λ·Gϕ: the limit errs by O(θo), the direct
 # form by O(eps/θo²) (θo = acos(·) ∈ [0,π]); the two cross at θo ≈ eps^(1/3)/20.
 @inline _is_onaxis(θo::T) where {T} = min(θo, T(π) - θo) < cbrt(eps(T)) / 20
@@ -288,12 +278,22 @@ function R2(α, φ, j)
     )/denom + inv(j + (1 - j) * α^2) * (2 * j + α^2 / ((1 - α^2) + epsT)) * R1(α, φ, j)
 end
 
+"""
+    S1(α, φ, j)
+
+∫₀^φ dθ / ((1 + α tanθ) √(1 − j sin²θ)), the principal value past the pole tanθ = −1/α.
+
+`regularizedS1` plus the logarithm of Π(1 + α², φ, j) (DLMF 19.7.8) and that of the part odd in tanθ, as one
+logarithm: its argument vanishes only at the pole of the integrand (each of the two also diverges at tanφ = +1/α).
+"""
 function S1(α, φ, j)
     α2 = α * α
-    return inv(1 + α2) * (
-        JacobiElliptic.F(φ, j) + α2 * JacobiElliptic.Pi(1 + α2, φ, j) -
-        α * f2(α, sin(φ), j)
-    )
+    n = 1 + α2
+    s, c = sincos(φ)
+    Δ = √(1 - j * s^2)
+    p2 = √(n / (1 - j + α2))
+    return regularizedS1(α, φ, j) +
+           α * p2 / n * log(abs(p2 * c * Δ + α * s) * (p2 + 1) / (p2 * (1 + p2 * Δ)) * √(n / (Δ^2 + α2)))
 end
 
 function S2(α, φ, j)
