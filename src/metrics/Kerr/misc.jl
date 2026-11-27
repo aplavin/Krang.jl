@@ -221,11 +221,10 @@ end
         sinφ * sin2φ * T(1 / 3) * drj)
 
 # (c·(Π − F) at r₊, at r₋) at the amplitude φ with sin²φ = sin2φ, cos²φ = cos2φ, Δ² = 1 − j·sin²φ = Δ2:
-# one R_F and one two-characteristic R_J.
+# R_F and the two R_J from one shared Carlson duplication.
 @inline function _case2_Pi_m_F_pair(cp::Case2PiMinusF{T}, cm::Case2PiMinusF{T}, sinφ::T, sin2φ::T, cos2φ::T, Δ2::T) where {T}
-    drf, _ = JacobiElliptic.CarlsonAlg.DRF(cos2φ, Δ2, one(T))
-    (drj_p, _), (drj_m, _) =
-        JacobiElliptic.CarlsonAlg.DRJ(cos2φ, Δ2, one(T), (one(T) - cp.n1 * sin2φ, one(T) - cm.n1 * sin2φ))
+    drf, _, (drj_p, drj_m) =
+        JacobiElliptic.CarlsonAlg.DRFDJ(cos2φ, Δ2, one(T), (one(T) - cp.n1 * sin2φ, one(T) - cm.n1 * sin2φ))
     t1 = sinφ / (√cos2φ * √Δ2 + eps(T))
     return _case2_Pi_m_F(cp, sinφ, sin2φ, drf, drj_p, t1), _case2_Pi_m_F(cm, sinφ, sin2φ, drf, drj_m, t1)
 end
@@ -1915,17 +1914,15 @@ end
 end
 
 # Principal-branch (|w| ≤ K) integrals at the Jacobi state (sn, cn², dn²) of w, Carlson form: (w = F(am w|k), Pϕ, Pt).
-# `mode`: `nothing` evaluates w only (R_F), `NoEmissionTime()` also Pϕ (+ R_J), `WithEmissionTime()` also Pt (+ R_D);
+# `mode`: `nothing` evaluates w only (R_F), `NoEmissionTime()` also Pϕ (R_J), `WithEmissionTime()` also Pt (R_D);
 # the others are NaN.
 @inline function _θ_principal(P, sn::T, cn2::T, dn2::T, mode::Union{Nothing,EmissionTimeMode}) where {T}
-    rf, _ = JacobiElliptic.CarlsonAlg.DRF(cn2, dn2, one(T))
+    isnothing(mode) && return sn * first(JacobiElliptic.CarlsonAlg.DRF(cn2, dn2, one(T))), T(NaN), T(NaN)
+    rf, rd, (rj,) = JacobiElliptic.CarlsonAlg.DRFDJ(cn2, dn2, one(T), (P.p0 + P.p1 * cn2,))
     w = sn * rf
-    isnothing(mode) && return w, T(NaN), T(NaN)
     sn2 = sn * sn
-    rj, _ = JacobiElliptic.CarlsonAlg.DRJ(cn2, dn2, one(T), P.p0 + P.p1 * cn2)
     Pϕ = sn * muladd(P.ϕ_rj * sn2, rj, P.ϕ_rf * rf)
     mode isa NoEmissionTime && return w, Pϕ, T(NaN)
-    rd, _ = JacobiElliptic.CarlsonAlg.DRD(cn2, dn2, one(T))
     w, Pϕ, sn * muladd(P.t_rd * sn2, rd, P.t_rf * rf)
 end
 
