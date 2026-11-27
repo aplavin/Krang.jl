@@ -2,6 +2,7 @@ module Krang
 using DocStringExtensions
 using StaticArrays
 using JacobiElliptic
+using JacobiElliptic.CarlsonAlg: incomplete_integrals
 using PolarizedTypes
 using Roots # For Level set geometry
 import GeometryBasics

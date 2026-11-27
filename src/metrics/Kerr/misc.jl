@@ -40,8 +40,8 @@ Regularized elliptic integral of the third kind
 - `k`: Parameter
 """
 function regularized_Pi(n, ϕ, k)
-    ω = k / n
-    return JacobiElliptic.F(ϕ, k) - JacobiElliptic.Pi(ω, ϕ, k)
+    (; F, Pi) = incomplete_integrals(ϕ, k, (k / n,))
+    return F - only(Pi)
 end
 
 function regularized_R1(α, φ, j)
@@ -49,24 +49,23 @@ function regularized_R1(α, φ, j)
     return 1 / (1 - α^2) * (regularized_Pi(n, φ, j))
 end
 
+# `R2` without its linearly divergent term −α·sinφ·√(1 − j·sin²φ)/(1 + α·cosφ) and its `R1` term
 function regularized_R2(α, φ, j)
-
-    return 1 / (1 - α^2) *
-           (JacobiElliptic.F(φ, j) - α^2 / (j + (1 - j) * α^2) * (JacobiElliptic.E(φ, j)
-    #-α*sin(φ)*sqrt(1-j*sin(φ)^2)/(1+α*cos(φ)) #Linear Divergent term
-    )) #+ 
-    #inv(j+(1-j)*α^2)*(2*j-α^2/(α^2-1))*regularized_R1(α, φ, j)
+    (; F, E) = incomplete_integrals(φ, j, ())
+    return (F - α^2 / (j + (1 - j) * α^2) * E) / (1 - α^2)
 end
 
+# `S1` without its logarithm
 function regularizedS1(α, φ, j)
     α2 = α * α
-    return inv(1 + α2) * (JacobiElliptic.F(φ, j) + α2 * regularized_Pi(1 + α2, φ, j))# - α*f2(α, sin(φ), j)) # logarithmic divergence removed
+    (; F, Pi) = incomplete_integrals(φ, j, (j / (1 + α2),))
+    return (F + α2 * (F - only(Pi))) / (1 + α2)
 end
 
+# `S2` without its term α²·√(1 − j·sin²φ)·(α − tanφ)/(1 + α·tanφ) − α³, and with `regularizedS1`
 function regularizedS2(α, φ, j)
-
-    return -inv((1 + α^2) * (1 - j + α^2)) *
-           ((1 - j) * JacobiElliptic.F(φ, j) + α^2 * JacobiElliptic.E(φ, j)) +# + α^2*√(1-j*sin(φ)^2)-α^3) +
+    (; F, E) = incomplete_integrals(φ, j, ())
+    return -((1 - j) * F + α^2 * E) / ((1 + α^2) * (1 - j + α^2)) +
            (inv(1 + α^2) + (1 - j) / (1 - j + α^2)) * regularizedS1(α, φ, j)
 end
 
@@ -163,8 +162,9 @@ end
     c = Case3R1Product(A, B, r1, r2, r21, j)
     sinφ = sin(φ)
     tempsinφ = √(one(T) - j * sinφ * sinφ)
-    c.R ≤ zero(T) && return _case3_R1_product_R0_limit(c, sinφ, cos(φ), tempsinφ, JacobiElliptic.F(φ, j), JacobiElliptic.E(φ, j))
-    return _case3_R1_product(c, sinφ, cos(φ), tempsinφ, JacobiElliptic.F(φ, j) - JacobiElliptic.Pi(c.n1, φ, j))
+    (; F, E, Pi) = incomplete_integrals(φ, j, (c.n1,))
+    c.R ≤ zero(T) && return _case3_R1_product_R0_limit(c, sinφ, cos(φ), tempsinφ, F, E)
+    return _case3_R1_product(c, sinφ, cos(φ), tempsinφ, F - only(Pi))
 end
 
 # Case-3 Jacobi modulus k3 = ((A+B)² − r21²)/(4AB). Mathematically ∈ [0, 1], but on the
@@ -268,10 +268,11 @@ function R2(α, φ, j)
     #FIXME: This function is undefined when α*cos(φ) = 1
     epsT = eps(α)
     denom = ((1 - α^2) + epsT)
+    (; F, E) = incomplete_integrals(φ, j, ())
     return (
-        JacobiElliptic.F(φ, j) -
+        F -
         α^2 / (j + (1 - j) * α^2) * (
-            JacobiElliptic.E(φ, j) -
+            E -
             α * sin(φ) * √(1 - j * sin(φ)^2) / ((1 + α * cos(φ)) + epsT)
         )
     )/denom + inv(j + (1 - j) * α^2) * (2 * j + α^2 / ((1 - α^2) + epsT)) * R1(α, φ, j)
@@ -296,9 +297,10 @@ function S1(α, φ, j)
 end
 
 function S2(α, φ, j)
+    (; F, E) = incomplete_integrals(φ, j, ())
     return -inv((1 + α^2) * (1 - j + α^2)) * (
-        (1 - j) * JacobiElliptic.F(φ, j) +
-        α^2 * JacobiElliptic.E(φ, j) +
+        (1 - j) * F +
+        α^2 * E +
         α^2 * √(1 - j * sin(φ)^2) * (α - tan(φ)) / (1 + α * tan(φ)) - α^3
     ) + (inv(1 + α^2) + (1 - j) / (1 - j + α^2)) * S1(α, φ, j)
 end
@@ -648,14 +650,12 @@ function Ir_inf(metric::Kerr{T}, roots) where {T}
     end
 end
 
+# 2·R_F(cos²φ_o, 1 − k·sin²φ_o, 1)/√(r41·r42) with the observer amplitude's cos²φ_o = r43/r41 and 1 − k·sin²φ_o = r43/r42
+# taken from the roots (no asin round trip): infinite at a double root r3 = r4
 function Ir_inf_case1_and_2(::Kerr, roots::NTuple{4})
-    _, r31, r32, r41, r42, _ = _get_root_diffs(roots...)
-
-    k = r32 * r41 / (r31 * r42)
-    coef = 2 / √real(r31 * r42)
-    Ir_inf = coef * JacobiElliptic.F(asin(√(r31 / r41)), k)
-
-    return Ir_inf
+    _, _, _, r41, r42, r43 = _get_root_diffs(roots...)
+    rf, _, _ = JacobiElliptic.CarlsonAlg.DRFDJ(r43 / r41, r43 / r42, one(r43), ())
+    return 2 * rf / √(r41 * r42)
 end
 
 function Ir_inf_case3(::Kerr, roots::NTuple{4})
@@ -670,7 +670,7 @@ function Ir_inf_case3(::Kerr, roots::NTuple{4})
 
     k3 = _case3_modulus(A, B, r21)
     coef = 1 * √inv(A * B)
-    return coef * JacobiElliptic.F((acos(clamp((A - B) / (A + B), -1, 1))), k3)
+    return coef * incomplete_integrals(acos(clamp((A - B) / (A + B), -1, 1)), k3, ()).F
 
 end
 
@@ -690,7 +690,7 @@ function Ir_inf_case4(::Kerr{T}, roots::NTuple{4}) where {T}
 
     go = √max((T(4)a2^2 - (C - D)^2) / ((C + D)^2 - T(4)a2^2), zero(T))
 
-    return 2 / (C + D) * JacobiElliptic.F(T(π / 2) + atan(go), k4)
+    return 2 / (C + D) * incomplete_integrals(T(π / 2) + atan(go), k4, ()).F
 end
 
 """
@@ -723,7 +723,7 @@ function Ir_s_case1_and_2(::Kerr{T}, rs, roots::NTuple{4}, νr) where {T}
     k = r32 * r41 / (r31 * r42)
     x2_s = √abs((rs - r4) / (rs - r3) * r31 / r41)
     coef = 2 / √real(r31 * r42)
-    Ir_s = (x2_s > 1) ? T(Inf) : coef * JacobiElliptic.F(asin(x2_s), k)
+    Ir_s = (x2_s > 1) ? T(Inf) : coef * incomplete_integrals(asin(x2_s), k, ()).F
 
     return -(-1)^νr * Ir_s
 end
@@ -742,7 +742,7 @@ function Ir_s_case3(::Kerr, rs, roots::NTuple{4})
     temprat = B * (rs - r2) / (A * (rs - r1))
     x3_s = clamp(((1 - temprat) / (1 + temprat)), -1, 1)
     coef = 1 * √inv(A * B)
-    Ir_s = coef * JacobiElliptic.F((acos(x3_s)), k3)
+    Ir_s = coef * incomplete_integrals(acos(x3_s), k3, ()).F
 
     return Ir_s
 end
@@ -764,7 +764,7 @@ function Ir_s_case4(::Kerr{T}, rs, roots::NTuple{4}) where {T}
     go = √max((T(4)a2^2 - (C - D)^2) / ((C + D)^2 - T(4)a2^2), zero(T))
     x4_s = (rs + b1) / a2
     coef = 2 / (C + D)
-    Ir_s = coef * JacobiElliptic.F(atan(x4_s) + atan(go), k4)
+    Ir_s = coef * incomplete_integrals(atan(x4_s) + atan(go), k4, ()).F
     return Ir_s
 end
 
@@ -1019,7 +1019,7 @@ function It_inf_case2(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
 
     coef = 2 / √(r31 * r42)
     n = abs(r41 / r31)
-    E_o = √(r31 * r42) * JacobiElliptic.E(asin(x2_o), k)
+    E_o = √(r31 * r42) * incomplete_integrals(asin(x2_o), k, ()).E
 
     #equation B37
     I1_total =
@@ -1203,7 +1203,7 @@ end
 
     coef = 2 / √(r31 * r42)
     n = abs(r41 / r31)
-    E_s = √(r31 * r42) * JacobiElliptic.E(asin(x2_s), k)
+    E_s = √(r31 * r42) * incomplete_integrals(asin(x2_s), k, ()).E
     Π1_s = coef * JacobiElliptic.Pi(n, asin(x2_s), k)
 
     I0_total = τ
@@ -1395,7 +1395,7 @@ Returns the radial integrals for the case where there are four real roots in the
 
     coef = 2 / √(r31 * r42)
     n = abs(r41 / r31)
-    E_o = √(r31 * r42) * JacobiElliptic.E(asin(x2_o), k)
+    E_o = √(r31 * r42) * incomplete_integrals(asin(x2_o), k, ()).E
 
     #equation B37
     I1o_m_I0_terms =
@@ -1566,7 +1566,7 @@ Returns the radial integrals for the case where there are four real roots in the
 
     coef = 2 / √(r31 * r42)
     n = abs(r41 / r31)
-    E_s = √(r31 * r42) * JacobiElliptic.E(asin(x2_s), k)
+    E_s = √(r31 * r42) * incomplete_integrals(asin(x2_s), k, ()).E
     Π1_s = coef * JacobiElliptic.Pi(n, asin(x2_s), k)
 
     I0_total = τ
@@ -1799,7 +1799,7 @@ end
     err_return = (T(Inf), false, false)
     x2_s = √abs((rh - r4) / (rh - r3) * r31 / r41)
     coef = 2 / √real(r31 * r42)
-    Ir_s = !(x2_s < 1) ? zero(T) : coef * JacobiElliptic.F(asin(x2_s), k)
+    Ir_s = !(x2_s < 1) ? zero(T) : coef * incomplete_integrals(asin(x2_s), k, ()).F
 
     fo = I0_inf(pix)
 
@@ -1827,7 +1827,7 @@ end
     temprat = B * (rh - r2) / (A * (rh - r1))
     x3_s = clamp(((1 - temprat) / (1 + temprat)), -1, 1)
     coef = 1 * √inv(A * B)
-    Ir_s = coef * JacobiElliptic.F((acos(x3_s)), k)
+    Ir_s = coef * incomplete_integrals(acos(x3_s), k, ()).F
     τ > (fo - Ir_s) && return err_return
 
     X3 = √(A * B) * real(fo - τ)
@@ -1856,7 +1856,7 @@ end
     go = √max((T(4)a2^2 - (C - D)^2) / ((C + D)^2 - T(4)a2^2), zero(T))
     x4_s = (rh + b1) / a2
     coef = 2 / (C + D)
-    Ir_s = coef * JacobiElliptic.F(atan(x4_s) + atan(go), k4)
+    Ir_s = coef * incomplete_integrals(atan(x4_s) + atan(go), k4, ()).F
 
     fo = I0_inf(pix)
     τ > (fo - Ir_s) && return (T(Inf), false, false)
