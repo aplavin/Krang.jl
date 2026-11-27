@@ -217,14 +217,14 @@ end
 # t1 = sinφ/(cosφ·Δ) (read only for n > 1). Odd in sinφ.
 @inline _case2_Pi_m_F(c::Case2PiMinusF{T}, sinφ::T, sin2φ::T, drf::T, drj::T, t1::T) where {T} =
     c.c * (c.transform ?
-        JacobiElliptic.CarlsonAlg.FukushimaT(t1, c.h1) - sinφ * muladd(c.n1 * sin2φ * T(1 / 3), drj, drf) :
+        FukushimaT(t1, c.h1) - sinφ * muladd(c.n1 * sin2φ * T(1 / 3), drj, drf) :
         sinφ * sin2φ * T(1 / 3) * drj)
 
 # (c·(Π − F) at r₊, at r₋) at the amplitude φ with sin²φ = sin2φ, cos²φ = cos2φ, Δ² = 1 − j·sin²φ = Δ2:
 # R_F and the two R_J from one shared Carlson duplication.
 @inline function _case2_Pi_m_F_pair(cp::Case2PiMinusF{T}, cm::Case2PiMinusF{T}, sinφ::T, sin2φ::T, cos2φ::T, Δ2::T) where {T}
     drf, _, (drj_p, drj_m) =
-        JacobiElliptic.CarlsonAlg.DRFDJ(cos2φ, Δ2, one(T), (one(T) - cp.n1 * sin2φ, one(T) - cm.n1 * sin2φ))
+        DRFDJ(cos2φ, Δ2, one(T), (one(T) - cp.n1 * sin2φ, one(T) - cm.n1 * sin2φ))
     t1 = sinφ / (√cos2φ * √Δ2 + eps(T))
     return _case2_Pi_m_F(cp, sinφ, sin2φ, drf, drj_p, t1), _case2_Pi_m_F(cm, sinφ, sin2φ, drf, drj_m, t1)
 end
@@ -654,7 +654,7 @@ end
 # taken from the roots (no asin round trip): infinite at a double root r3 = r4
 function Ir_inf_case1_and_2(::Kerr, roots::NTuple{4})
     _, _, _, r41, r42, r43 = _get_root_diffs(roots...)
-    rf, _, _ = JacobiElliptic.CarlsonAlg.DRFDJ(r43 / r41, r43 / r42, one(r43), ())
+    rf, _, _ = DRFDJ(r43 / r41, r43 / r42, one(r43), ())
     return 2 * rf / √(r41 * r42)
 end
 
@@ -1917,8 +1917,8 @@ end
 # `mode`: `nothing` evaluates w only (R_F), `NoEmissionTime()` also Pϕ (R_J), `WithEmissionTime()` also Pt (R_D);
 # the others are NaN.
 @inline function _θ_principal(P, sn::T, cn2::T, dn2::T, mode::Union{Nothing,EmissionTimeMode}) where {T}
-    isnothing(mode) && return sn * first(JacobiElliptic.CarlsonAlg.DRF(cn2, dn2, one(T))), T(NaN), T(NaN)
-    rf, rd, (rj,) = JacobiElliptic.CarlsonAlg.DRFDJ(cn2, dn2, one(T), (P.p0 + P.p1 * cn2,))
+    isnothing(mode) && return sn * first(DRF(cn2, dn2, one(T))), T(NaN), T(NaN)
+    rf, rd, (rj,) = DRFDJ(cn2, dn2, one(T), (P.p0 + P.p1 * cn2,))
     w = sn * rf
     sn2 = sn * sn
     Pϕ = sn * muladd(P.ϕ_rj * sn2, rj, P.ϕ_rf * rf)
