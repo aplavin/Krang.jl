@@ -35,7 +35,8 @@ function MinoTimePixel(mode::M, met::Kerr{T}, α, β, θo) where {M<:EmissionTim
     η = Krang.η(met, α, β, θo)
     λ = Krang.λ(met, α, θo)
     Ip, Im = radial_inf_integrals_Ipm(met, roots)
-    MinoTimePixel{M,T,_I12_type(mode, T)}(met, (α, β), θo, η, λ, roots, Ir_inf(met, roots), total_mino_time(met, roots),
+    I0_inf = Ir_inf(met, roots)
+    MinoTimePixel{M,T,_I12_type(mode, T)}(met, (α, β), θo, η, λ, roots, I0_inf, total_mino_time(met, roots, I0_inf),
         Ip, Im, _θ_motion(met, θo, η, λ, α, β, mode), _I12_terms(mode, met, roots))
 end
 

@@ -1701,18 +1701,11 @@ Returns the maximum mino time that can be accrued along a ray.
 
 - `metric` : Kerr metric
 - `roots` : Roots of the radial potential
+- `I0_inf` : The ray's [`Ir_inf`](@ref), computed if not given
 """
-function total_mino_time(metric::Kerr{T}, roots::NTuple{4}) where {T}
-    numreals = unsafe_trunc(Int, sum(Krang._isreal2, roots))
-    I0_inf = Ir_inf(metric, roots)
-
-    if numreals == 4
-        τf = 2I0_inf
-    else
-        rh = Krang.horizon(metric)
-        τf = I0_inf - Krang.Ir_s(metric, rh, roots, true)
-    end
-    return τf
+function total_mino_time(metric::Kerr, roots::NTuple{4}, I0_inf = Ir_inf(metric, roots))
+    numreals = unsafe_trunc(Int, sum(_isreal2, roots))
+    return numreals == 4 ? 2I0_inf : I0_inf - Ir_s(metric, horizon(metric), roots, true)
 end
 
 ##----------------------------------------------------------------------------------------------------------------------
