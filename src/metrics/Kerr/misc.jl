@@ -306,6 +306,93 @@ function S2(α, φ, j)
 end
 
 """
+    Case4HorizonPole{T}
+
+Case-4 horizon-pole integral `Ip = ∫ dτ/(r − rh)` (`Im` at rh = r₋) in a split regular for every rh. On the amplitude φ,
+`x4 = (r + b1)/a2 = tan(φ − atan(go))` and `τ_o − τ = coef·F(φ)`, `coef = 2/(C + D)`; with `x4_h = tan(φ_h − atan(go))`
+at rh,
+
+    1/(x4 − x4_h) = (cot(φ − φ_h) − x4_h)/(1 + x4_h²),
+
+so `Ip_s = cG·G(φ_s) + cτ·τ`, `Ip_o = cG·G(φ_o)`, `cG = coef/(a2·(1 + x4_h²))`, `cτ = x4_h/(a2·(1 + x4_h²))`, with
+`G(φ) = ∫ cot(θ − φ_h) dθ/Δ(θ)` (up to a constant):
+
+    G = j·sinφ_h·cosφ_h·(Π(n1, φ) − F(φ))/n1 + log(|sinφ_h·cosφ·Δ − cosφ_h·Δ_h·sinφ|/((Δ_h + Δ)·√(sin²φ_h·Δ² + cos²φ_h)))/Δ_h,
+
+`n1 = j·sin²φ_h`, `Δ_h² = 1 − n1`, `(Π − F)/n1 = sin³φ·R_J(cos²φ, Δ², 1, 1 − n1·sin²φ)/3`. The B-equations' split
+`Ip_s = cp·(τ + dp·S1(gp, φ_s))` has `cp ∝ 1/cosφ_h`: near cosφ_h = 0 both of its halves diverge while `Ip_o − Ip_s`
+stays finite. The two splits differ by an I0 term; `Ip_o − Ip_s` is unchanged. Evaluate with
+[`_case4_horizon_G`](@ref) given the caller's R_J at φ, or both horizon roots at once with [`_case4_horizon_G_pair`](@ref).
+"""
+struct Case4HorizonPole{T}
+    "R_J characteristic j·sin²φ_h"
+    n1::T
+    "j·sinφ_h·cosφ_h: multiplier of (Π − F)/n1"
+    c_Pi::T
+    sinφ_h::T
+    cosφ_h::T
+    Δ_h::T
+    "complete (Π − F)/n1 = R_J(0, 1 − j, 1, Δ_h²)/3: the cosφ < 0 transform"
+    Pi_m_F_complete::T
+    "coef/(a2·(1 + x4_h²)): multiplier of G"
+    cG::T
+    "x4_h/(a2·(1 + x4_h²)): the τ coefficient of Ip_s"
+    cτ::T
+end
+
+# G(φ) at sinφ, cosφ, Δ = √(1 − j·sin²φ), from drj = R_J(cos²φ, Δ², 1, 1 − c.n1·sin²φ); φ ∈ (−π/2, π)
+@inline function _case4_horizon_G(c::Case4HorizonPole{T}, sinφ::T, cosφ::T, Δ::T, drj::T) where {T}
+    q = sinφ * sinφ * sinφ * drj * T(1 / 3)
+    Pi_m_F = cosφ < zero(T) ? 2 * c.Pi_m_F_complete - q : q
+    (; sinφ_h, cosφ_h, Δ_h) = c
+    return c.c_Pi * Pi_m_F +
+           log(abs(sinφ_h * cosφ * Δ - cosφ_h * Δ_h * sinφ) / ((Δ_h + Δ) * √(sinφ_h^2 * Δ^2 + cosφ_h^2))) / Δ_h
+end
+
+# (G at r₊, at r₋): both R_J from one Carlson duplication
+@inline function _case4_horizon_G_pair(cp::Case4HorizonPole{T}, cm::Case4HorizonPole{T}, sinφ::T, cosφ::T, Δ::T) where {T}
+    sin2φ = sinφ * sinφ
+    _, _, (drj_p, drj_m) = DRFDJ(cosφ * cosφ, Δ * Δ, one(T), (one(T) - cp.n1 * sin2φ, one(T) - cm.n1 * sin2φ))
+    return _case4_horizon_G(cp, sinφ, cosφ, Δ, drj_p), _case4_horizon_G(cm, sinφ, cosφ, Δ, drj_m)
+end
+
+# `Case4HorizonPole` at r₊ and r₋ from the (complex) roots
+@inline function _case4_horizon_poles(metric::Kerr{T}, roots::NTuple{4}) where {T}
+    (; a2, b1, C, D, k4, kc4, go) = _case4_inf_geometry(roots, T)
+    coef = 2 / (C + D)
+    geom = map((horizon(metric), inner_horizon(metric))) do rh
+        x4_h = (rh + b1) / a2
+        nrm = √((1 + go^2) * (1 + x4_h^2))
+        sinφ_h, cosφ_h = (go + x4_h) / nrm, (1 - go * x4_h) / nrm
+        Δ2_h = kc4 + k4 * cosφ_h^2
+        (; x4_h, sinφ_h, cosφ_h, Δ2_h)
+    end
+    _, _, rjc = DRFDJ(zero(T), kc4, one(T), map(g -> g.Δ2_h, geom))
+    return map(geom, rjc) do (; x4_h, sinφ_h, cosφ_h, Δ2_h), rj
+        c = inv(a2 * (1 + x4_h^2))
+        Case4HorizonPole(k4 * sinφ_h^2, k4 * sinφ_h * cosφ_h, sinφ_h, cosφ_h, √Δ2_h, rj / 3, coef * c, x4_h * c)
+    end
+end
+
+# Observer-end (Ip_o, Im_o) of the `Case4HorizonPole` split: φ_o = π/2 + atan(go)
+@inline function _case4_Ipm_observer(metric::Kerr{T}, roots::NTuple{4}) where {T}
+    (; kc4, go) = _case4_inf_geometry(roots, T)
+    cp, cm = _case4_horizon_poles(metric, roots)
+    n = 1 + go^2
+    Gp, Gm = _case4_horizon_G_pair(cp, cm, inv(√n), -go / √n, √((kc4 + go^2) / n))
+    return cp.cG * Gp, cm.cG * Gm
+end
+
+# Emission-end (Ip_s, Im_s) of the `Case4HorizonPole` split at radius rs and Mino time τ: φ_s = atan(x4_s) + atan(go)
+@inline function _case4_Ipm_w_I0_terms(metric::Kerr{T}, rs, roots::NTuple{4}, τ) where {T}
+    (; a2, b1, k4, kc4, go) = _case4_inf_geometry(roots, T)
+    cp, cm = _case4_horizon_poles(metric, roots)
+    s, c = sincos(atan((rs + b1) / a2) + atan(go))
+    Gp, Gm = _case4_horizon_G_pair(cp, cm, s, c, √(kc4 + k4 * c^2))
+    return cp.cG * Gp + cp.cτ * τ, cm.cG * Gm + cm.cτ * τ
+end
+
+"""
 Energy reduced azimuthal angular momentum
 
 # Arguments
@@ -838,36 +925,10 @@ function Iϕ_inf_case3(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
 end
 
 function Iϕ_inf_case4(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
-    _, r2, _, r4 = roots
     a = metric.spin
     rp, rm = horizon(metric), inner_horizon(metric)
-
-    a1 = abs(imag(r4))
-    a2 = abs(imag(r2))
-    b1 = real(r4)
-    b2 = real(r2)
-    C = sqrt((a1-a2)^2 + (b1-b2)^2)
-    D = sqrt((a1+a2)^2 + (b1-b2)^2)
-    k4 = 4C * D / (C + D)^2
-
-    x4_p = (rp + b1) / a2
-    x4_m = (rm + b1) / a2
-
-    go = √max((4a2^2 - (C - D)^2) / ((C + D)^2 - T(4) * a2^2), zero(T))
-    gp = (go * x4_p - 1) / (go + x4_p)
-    gm = (go * x4_m - 1) / (go + x4_m)
-
-    (isnan(x4_p) || isnan(x4_m)) && return T(NaN)
-    S1p_o = S1(gp, T(π / 2) + atan(go), k4)
-    S1m_o = S1(gm, T(π / 2) + atan(go), k4)
-
-    Ip =
-        go / (a2 * (1 - go * x4_p)) *
-        (-2 / (C + D) * ((1 + go^2) / (go * (go + x4_p))) * (S1p_o))
-    Im =
-        go / (a2 * (1 - go * x4_m)) *
-        (-2 / (C + D) * ((1 + go^2) / (go * (go + x4_m))) * (S1m_o))
-
+    # Ip/Im in the split of `Case4HorizonPole` (paired with `Iϕ_w_I0_terms_case4`)
+    Ip, Im = _case4_Ipm_observer(metric, roots)
     return 2a / (rp - rm) * ((rp - a * λ / 2) * Ip - (rm - a * λ / 2) * Im)
 end
 
@@ -949,38 +1010,13 @@ function Iϕ_w_I0_terms_case3(metric::Kerr{T}, rs, τ, roots::NTuple{4}, λ) whe
 end
 
 function Iϕ_w_I0_terms_case4(metric::Kerr{T}, rs, τ, roots::NTuple{4}, λ) where {T}
-    _, r2, _, r4 = roots
     a = metric.spin
     rp, rm = horizon(metric), inner_horizon(metric)
-
-    a1 = abs(imag(r4))
-    a2 = abs(imag(r2))
-    b1 = real(r4)
-    b2 = real(r2)
-    C = sqrt((a1-a2)^2 + (b1-b2)^2)
-    D = sqrt((a1+a2)^2 + (b1-b2)^2)
-    k4 = 4C * D / (C + D)^2
-
-    x4_s = (rs + b1) / a2
-    x4_p = (rp + b1) / a2
-    x4_m = (rm + b1) / a2
-
-    go = √max((4a2^2 - (C - D)^2) / ((C + D)^2 - T(4) * a2^2), zero(T))
-    gp = (go * x4_p - 1) / (go + x4_p)
-    gm = (go * x4_m - 1) / (go + x4_m)
-
-    (isnan(x4_s) || isnan(x4_p) || isnan(x4_m)) && return T(Inf)
-    S1p_s = S1(gp, atan(x4_s) + atan(go), k4)
-    S1m_s = S1(gm, atan(x4_s) + atan(go), k4)
-
-    Ip =
-        go / (a2 * (1 - go * x4_p)) *
-        (τ - 2 / (C + D) * ((1 + go^2) / (go * (go + x4_p))) * (-S1p_s))
-    Im =
-        go / (a2 * (1 - go * x4_m)) *
-        (τ - 2 / (C + D) * ((1 + go^2) / (go * (go + x4_m))) * (-S1m_s))
-
-    return -2a / (rp - rm) * ((rp - a * λ / 2) * Ip - (rm - a * λ / 2) * Im)
+    (; a2, b1) = _case4_inf_geometry(roots, T)
+    isnan((rs + b1) / a2) && return T(Inf)
+    # Ip/Im in the split of `Case4HorizonPole` (paired with `Iϕ_inf_case4`)
+    Ip_s, Im_s = _case4_Ipm_w_I0_terms(metric, rs, roots, τ)
+    return 2a / (rp - rm) * ((rp - a * λ / 2) * Ip_s - (rm - a * λ / 2) * Im_s)
 end
 
 """
@@ -1091,28 +1127,8 @@ end
 function It_inf_case4(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
     oneT = one(T)
     a = metric.spin
-    _, r2, _, r4 = roots
-
     rp, rm = horizon(metric), inner_horizon(metric)
-
-    a1 = abs(imag(r4))
-    a2 = abs(imag(r2))
-    b1 = real(r4)
-    b2 = real(r2)
-    C = sqrt((a1-a2)^2 + (b1-b2)^2)
-    D = sqrt((a1+a2)^2 + (b1-b2)^2)
-    k4 = 4C * D / (C + D)^2
-
-    x4_p = (rp + b1) / a2
-    x4_m = (rm + b1) / a2
-
-    go = √max((4a2^2 - (C - D)^2) / ((C + D)^2 - T(4) * a2^2), zero(T))
-    gp = (go * x4_p - 1) / (go + x4_p)
-    gm = (go * x4_m - 1) / (go + x4_m)
-
-    (isnan(x4_p) || isnan(x4_m)) && return T(NaN)
-    S1p_o = S1(gp, T(π / 2) + atan(go), k4)
-    S1m_o = S1(gm, T(π / 2) + atan(go), k4)
+    (; a2, b1, C, D, k4, go) = _case4_inf_geometry(roots, T)
 
     Π1_o = 2 / (C + D) * (a2 / go * (1 + go^2)) * regularizedS1(go, T(π / 2) + atan(go), k4) # Divergence is removed, will be added back in the end
     Π2_o =
@@ -1142,12 +1158,8 @@ function It_inf_case4(metric::Kerr{T}, roots::NTuple{4}, λ) where {T}
                 2 * a2 * (C + D) * (-(C - D)^2 + 2 * b1 * (C + D) * go)
             ) / (4 * a2 * (4 * a2^2 - (C + D)^2) * go)
         )
-    Ip_total =
-        go / (a2 * (1 - go * x4_p)) *
-        (-2 / (C + D) * ((1 + go^2) / (go * (go + x4_p))) * (S1p_o))
-    Im_total =
-        go / (a2 * (1 - go * x4_m)) *
-        (-2 / (C + D) * ((1 + go^2) / (go * (go + x4_m))) * (S1m_o))
+    # Ip/Im in the split of `Case4HorizonPole` (paired with `It_w_I0_terms_case4`)
+    Ip_total, Im_total = _case4_Ipm_observer(metric, roots)
 
     return -(
         T(4) / (rp - rm) *
@@ -1294,29 +1306,11 @@ end
 
 @inline function It_w_I0_terms_case4(metric::Kerr{T}, rs, τ, roots::NTuple{4}, λ) where {T}
     a = metric.spin
-    _, r2, _, r4 = roots
     rp, rm = horizon(metric), inner_horizon(metric)
-
-    a1 = abs(imag(r4))
-    a2 = abs(imag(r2))
-    b1 = real(r4)
-    b2 = real(r2)
-    C = sqrt((a1-a2)^2 + (b1-b2)^2)
-    D = sqrt((a1+a2)^2 + (b1-b2)^2)
-    k4 = 4C * D / (C + D)^2
-
+    (; a2, b1, C, D, k4, go) = _case4_inf_geometry(roots, T)
     x4_s = (rs + b1) / a2
-    x4_p = (rp + b1) / a2
-    x4_m = (rm + b1) / a2
 
-    go = √max((4a2^2 - (C - D)^2) / ((C + D)^2 - T(4) * a2^2), zero(T))
-    gp = (go * x4_p - 1) / (go + x4_p)
-    gm = (go * x4_m - 1) / (go + x4_m)
-
-    (isnan(x4_s) || isnan(x4_p) || isnan(x4_m)) && return T(NaN)
-    S1p_s = S1(gp, atan(x4_s) + atan(go), k4)
-    S1m_s = S1(gm, atan(x4_s) + atan(go), k4)
-
+    isnan(x4_s) && return T(NaN)
     Π1_s = 2 / (C + D) * (a2 / go * (1 + go^2)) * S1(go, atan(x4_s) + atan(go), k4)
     Π2_s = 2 / (C + D) * (a2 / go * (1 + go^2))^2 * S2(go, atan(x4_s) + atan(go), k4)
 
@@ -1326,16 +1320,12 @@ end
 
     # Removed linear divergence
     I2_total = ((a2 / go - b1)^2) * τ - 2(a2 / go - b1) * (-Π1_s) + (-Π2_s)
-    Ip_total =
-        go / (a2 * (1 - go * x4_p)) *
-        (τ - 2 / (C + D) * ((1 + go^2) / (go * (go + x4_p))) * (-S1p_s))
-    Im_total =
-        go / (a2 * (1 - go * x4_m)) *
-        (τ - 2 / (C + D) * ((1 + go^2) / (go * (go + x4_m))) * (-S1m_s))
+    # Ip/Im in the split of `Case4HorizonPole` (paired with `It_inf_case4`)
+    Ip_s, Im_s = _case4_Ipm_w_I0_terms(metric, rs, roots, τ)
 
     return (
-        4 / (rp - rm) *
-        (rp * (rp - a * λ / 2) * Ip_total - rm * (rm - a * λ / 2) * Im_total) +
+        -4 / (rp - rm) *
+        (rp * (rp - a * λ / 2) * Ip_s - rm * (rm - a * λ / 2) * Im_s) +
         4 * I0_total +
         2 * I1_total +
         I2_total
@@ -1477,8 +1467,9 @@ Returns the radial integrals for the case where there are no real roots in the r
     C = sqrt((a1-a2)^2 + (b1-b2)^2)
     D = sqrt((a1+a2)^2 + (b1-b2)^2)
     k4 = 4C * D / (C + D)^2
+    kc4 = (4a1 * a2 / (C + D)^2)^2   # 1 − k4 = ((D − C)/(C + D))², D² − C² = 4a1·a2
     go = √max((4a2^2 - (C - D)^2) / ((C + D)^2 - T(4) * a2^2), zero(T))
-    (; a2, b1, C, D, k4, go)
+    (; a2, b1, C, D, k4, kc4, go)
 end
 
 @inline function radial_inf_integrals_I12_case4(metric::Kerr{T}, roots::NTuple{4}) where {T}
@@ -1506,27 +1497,8 @@ end
     return I1o_m_I0_terms, I2o_m_I0_terms
 end
 
-@inline function radial_inf_integrals_Ipm_case4(metric::Kerr{T}, roots::NTuple{4}) where {T}
-    rp, rm = horizon(metric), inner_horizon(metric)
-    (; a2, b1, C, D, k4, go) = _case4_inf_geometry(roots, T)
-
-    x4_p = (rp + b1) / a2
-    x4_m = (rm + b1) / a2
-    gp = (go * x4_p - 1) / (go + x4_p)
-    gm = (go * x4_m - 1) / (go + x4_m)
-
-    S1p_o = S1(gp, T(π / 2) + atan(go), k4)
-    S1m_o = S1(gm, T(π / 2) + atan(go), k4)
-
-    Ipo_m_I0_terms =
-        go / (a2 * (1 - go * x4_p)) *
-        (-2 / (C + D) * ((1 + go^2) / (go * (go + x4_p))) * S1p_o)
-    Imo_m_I0_terms =
-        go / (a2 * (1 - go * x4_m)) *
-        (-2 / (C + D) * ((1 + go^2) / (go * (go + x4_m))) * S1m_o)
-
-    return Ipo_m_I0_terms, Imo_m_I0_terms
-end
+# Ip/Im in the split of `Case4HorizonPole` (paired with `radial_w_I0_terms_integrals_case4`)
+@inline radial_inf_integrals_Ipm_case4(metric::Kerr, roots::NTuple{4}) = _case4_Ipm_observer(metric, roots)
 
 @inline function radial_w_I0_terms_integrals(
     met::Kerr{T},
@@ -1653,29 +1625,10 @@ Returns the radial integrals for the case where there are no real roots in the r
     roots::NTuple{4},
     τ,
 ) where {T}
-    _, r2, _, r4 = roots
-    rp, rm = horizon(metric), inner_horizon(metric)
-
-    a1 = abs(imag(r4))
-    a2 = abs(imag(r2))
-    b1 = real(r4)
-    b2 = real(r2)
-    C = sqrt((a1-a2)^2 + (b1-b2)^2)
-    D = sqrt((a1+a2)^2 + (b1-b2)^2)
-    k4 = 4C * D / (C + D)^2
-
+    (; a2, b1, C, D, k4, go) = _case4_inf_geometry(roots, T)
     x4_s = (rs + b1) / a2
-    x4_p = (rp + b1) / a2
-    x4_m = (rm + b1) / a2
 
-    go = √max((4a2^2 - (C - D)^2) / ((C + D)^2 - T(4) * a2^2), zero(T))
-    gp = (go * x4_p - 1) / (go + x4_p)
-    gm = (go * x4_m - 1) / (go + x4_m)
-
-    (isnan(x4_s) || isnan(x4_p) || isnan(x4_m)) && return zero(T), zero(T), zero(T), zero(T)
-    S1p_s = S1(gp, atan(x4_s) + atan(go), k4)
-    S1m_s = S1(gm, atan(x4_s) + atan(go), k4)
-    #Fr_s = 2 / (C + D) * JacobiElliptic.F(atan(x4_s) + atan(go), k4)
+    isnan(x4_s) && return zero(T), zero(T), zero(T), zero(T)
     Π1_s = 2 / (C + D) * (a2 / go * (1 + go^2)) * S1(go, atan(x4_s) + atan(go), k4)
     Π2_s = 2 / (C + D) * (a2 / go * (1 + go^2))^2 * S2(go, atan(x4_s) + atan(go), k4)
 
@@ -1684,12 +1637,8 @@ Returns the radial integrals for the case where there are no real roots in the r
 
     # Removed linear divergence
     I2_total = -((a2 / go - b1)^2) * τ + 2(a2 / go - b1) * (-Π1_s) - (-Π2_s)
-    Ip_total =
-        -go / (a2 * (1 - go * x4_p)) *
-        (τ - 2 / (C + D) * ((1 + go^2) / (go * (go + x4_p))) * (-S1p_s))
-    Im_total =
-        -go / (a2 * (1 - go * x4_m)) *
-        (τ - 2 / (C + D) * ((1 + go^2) / (go * (go + x4_m))) * (-S1m_s))
+    # Ip/Im in the split of `Case4HorizonPole` (paired with `radial_inf_integrals_Ipm_case4`)
+    Ip_total, Im_total = _case4_Ipm_w_I0_terms(metric, rs, roots, τ)
 
     return I1_total, I2_total, Ip_total, Im_total
 end
